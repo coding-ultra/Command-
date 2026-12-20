@@ -122,9 +122,10 @@ show_menu() {
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
     printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "SSL & Network Setup" "Certbot / Nginx"
-    printf " ${C}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Node Setup" "Daemon / Node"
+    printf " ${C}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Node Setup" "Install Daemon"
     printf " ${C}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Database Manager" "MySQL / MariaDB"
-    printf " ${C}║${N}  ${R}${BOLD}[4]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Uninstall Wings" "Panel-Safe Clean"
+    printf " ${C}║${N}  ${V}${BOLD}[4]${N}  ${V}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Service Control" "Start / Stop / Restart"
+    printf " ${C}║${N}  ${R}${BOLD}[5]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Uninstall Wings" "Panel-Safe Clean"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
     printf " ${C}║${N}  ${M}${BOLD}[0]${N}  ${M}▸${N} ${D}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Exit Control Panel" "Close Session"
@@ -178,6 +179,34 @@ run_step() {
         printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${R}%-28s${N}\n" "$percent" "$message"
     fi
     printf "\e[?25h"
+}
+
+# Quick Action Spinner (For Wings Start / Stop / Restart)
+run_action() {
+    local label="$1"
+    shift
+    "$@" > /dev/null 2>&1 &
+    local pid=$!
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local i=0
+
+    printf "\e[?25l"
+    echo ""
+    while kill -0 "$pid" 2>/dev/null; do
+        printf "\r ${M}${spin[$i]} ${C}%-45s${N}" "$label..."
+        i=$(( (i + 1) % ${#spin[@]} ))
+        sleep 0.08
+    done
+    wait "$pid"
+    local rc=$?
+    printf "\e[?25h"
+
+    if [[ $rc -eq 0 ]]; then
+        printf "\r ${G}✓ ${W}${BOLD}%-45s${N}\n" "$label — Done"
+    else
+        printf "\r ${R}✕ ${R}${BOLD}%-45s${N}\n" "$label — Failed (Is Wings installed?)"
+    fi
+    sleep 0.9
 }
 
 # Option 1: SSL & Public IP Setup
@@ -239,7 +268,79 @@ public_ip_setup() {
     read -rp " Press Enter to return to menu..."
 }
 
-# Option 4: Uninstall Wings (Panel Safe)
+# Option 4: Wings Service Control (Start / Stop / Restart / Status / Logs)
+wings_control() {
+    while true; do
+        show_sub_header "WINGS SERVICE CONTROL" "$V"
+
+        # Detect live Wings status
+        local st_col="$Y"
+        local st_txt="○ NOT INSTALLED"
+        if [[ -f /etc/systemd/system/wings.service ]]; then
+            local state
+            state=$(systemctl is-active wings 2>/dev/null || true)
+            if [[ "$state" == "active" ]]; then
+                st_col="$G"
+                st_txt="● RUNNING"
+            else
+                st_col="$R"
+                st_txt="● STOPPED ($state)"
+            fi
+        fi
+
+        echo -e " ${V}╔${HR}╗${N}"
+        printf " ${V}║${N}  ${D}WINGS DAEMON${N}   ${D}│${N}   ${D}STATUS:${N} ${st_col}${BOLD}%-34s${N}  ${V}║${N}\n" "$st_txt"
+        echo -e " ${V}╠${HR}╣${N}"
+        box_empty "$V"
+        printf " ${V}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Start Wings" "systemctl start wings"
+        printf " ${V}║${N}  ${R}${BOLD}[2]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Stop Wings" "systemctl stop wings"
+        printf " ${V}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Restart Wings" "systemctl restart wings"
+        printf " ${V}║${N}  ${C}${BOLD}[4]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Check Wings Status" "Detailed Service Info"
+        printf " ${V}║${N}  ${M}${BOLD}[5]${N}  ${M}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Live Wings Logs" "Press Ctrl+C to Exit"
+        box_empty "$V"
+        echo -e " ${V}║  ${D}${THIN}${V}  ║${N}"
+        printf " ${V}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Back to Main Menu" "Return"
+        echo -e " ${V}╚${HR}╝${N}\n"
+
+        echo -e " ${V}╔═[${C}${BOLD}WINGS CONTROL${N}${V}]═[${D}SELECT 0-5${V}]${N}"
+        echo -ne " ${V}╚═${M}❯ ${W}"
+        read -r wopt
+        printf "${N}"
+
+        case $wopt in
+            1)
+                run_action "Starting Wings daemon" sudo systemctl start wings
+                ;;
+            2)
+                run_action "Stopping Wings daemon" sudo systemctl stop wings
+                ;;
+            3)
+                run_action "Restarting Wings daemon" sudo systemctl restart wings
+                ;;
+            4)
+                echo ""
+                sudo systemctl status wings --no-pager || true
+                echo ""
+                read -rp " Press Enter to continue..."
+                ;;
+            5)
+                echo -e "\n ${C}▸ Streaming live logs (Press Ctrl+C to return)...${N}\n"
+                trap ':' INT
+                sudo journalctl -u wings -f -n 50 || true
+                trap 'printf "\e[?25h\e[0m\n"; exit 0' INT
+                ;;
+            0|b|B)
+                return
+                ;;
+            *)
+                echo -e "\n ${R}✕ Invalid option! Please select 0-5${N}"
+                sleep 0.8
+                ;;
+        esac
+    done
+}
+
+# Option 5: Uninstall Wings (Panel Safe)
 uninstall_wings() {
     show_sub_header "UNINSTALL WINGS (PANEL SAFE)" "$R"
 
@@ -321,7 +422,7 @@ while true; do
     show_header
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}SPARK TECH | SKA${N}${C}]═[${D}SELECT 0-4${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}SPARK TECH | SKA${N}${C}]═[${D}SELECT 0-5${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r opt
     printf "${N}"
@@ -334,19 +435,23 @@ while true; do
         2)
             transition_anim "Launching Wings Node Setup"
             show_sub_header "WINGS NODE SETUP" "$C"
-            bash <(curl -s https://raw.githubusercontent.com/sdgamer8263-sketch/Wings-setup/main/Wings)
-            bash <(curl -s https://raw.githubusercontent.com/sdgamer8263-sketch/Wings-setup/main/A1)
+            bash <(curl -s https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/first)
+            bash <(curl -s https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/second)
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
         3)
             transition_anim "Launching Database Manager"
             show_sub_header "DATABASE MANAGER" "$Y"
-            bash <(curl -s https://raw.githubusercontent.com/sdgamer8263-sketch/Wings-setup/main/D)
+            bash <(curl -s https://raw.githubusercontent.com/coding-ultra/Command-/main/d)
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
         4)
+            transition_anim "Opening Wings Service Control"
+            wings_control
+            ;;
+        5)
             transition_anim "Opening Wings Uninstaller"
             uninstall_wings
             ;;
@@ -355,7 +460,7 @@ while true; do
             exit 0
             ;;
         *)
-            echo -e "\n ${R}✕ Invalid option! Please select 0-4${N}"
+            echo -e "\n ${R}✕ Invalid option! Please select 0-5${N}"
             sleep 0.9
             ;;
     esac
