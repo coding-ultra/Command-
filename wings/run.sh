@@ -3,6 +3,12 @@
 # Restore cursor safely on exit / Ctrl+C
 trap 'printf "\e[?25h\e[0m\n"; exit 0' INT TERM
 
+# Repository URLs (coding-ultra/Command-/wings)
+BASE_URL="https://raw.githubusercontent.com/coding-ultra/Command-/main/wings"
+FIRST_URL="${BASE_URL}/first"
+SECOND_URL="${BASE_URL}/second"
+DB_URL="https://raw.githubusercontent.com/sdgamer8263-sketch/Wings-setup/main/D"
+
 # Neon Cyber Color Palette
 M="\e[95m"          # Neon Magenta
 C="\e[96m"          # Electric Cyan
@@ -16,7 +22,7 @@ V="\e[38;5;141m"    # Neon Violet
 BOLD="\e[1m"
 N="\e[0m"
 
-# Exact 65-char Inner Box Width (Fits SPARK + TECH + SKA cleanly)
+# Exact 65-char Inner Box Width
 HR=$(printf '═%.0s' {1..65})
 THIN=$(printf '─%.0s' {1..61})
 
@@ -42,6 +48,35 @@ type_text() {
     done
 }
 
+# Safe Remote Script Runner (Keeps Interactive Input + Cache Bust + CRLF Fix)
+run_remote_script() {
+    local label="$1"
+    local url="$2"
+    local tmp_script
+    tmp_script=$(mktemp /tmp/spark_mod_XXXXXX.sh)
+
+    echo -e "\n ${C}▸${N} ${D}Loading ${W}${BOLD}${label}${N}${D}...${N}"
+    if curl -fsSL "${url}?_=$(date +%s)" -o "$tmp_script"; then
+        sed -i 's/\r$//' "$tmp_script" 2>/dev/null || true
+        chmod +x "$tmp_script"
+        if [[ -t 0 ]]; then
+            bash "$tmp_script"
+        elif [[ -r /dev/tty ]]; then
+            bash "$tmp_script" </dev/tty
+        else
+            bash "$tmp_script"
+        fi
+        local rc=$?
+        rm -f "$tmp_script"
+        return $rc
+    else
+        echo -e " ${R}✕ Failed to download ${label}!${N}"
+        echo -e " ${D}  URL: ${url}${N}"
+        rm -f "$tmp_script"
+        return 1
+    fi
+}
+
 # Animated Module Transition
 transition_anim() {
     local label="$1"
@@ -58,7 +93,7 @@ transition_anim() {
     printf "\e[?25h"
 }
 
-# Startup Splash Animation (Compact 3D Shadow: SPARK TECH SKA)
+# Startup Splash Animation (SPARK TECH | SKA)
 startup_animation() {
     clear
     printf "\e[?25l"
@@ -115,14 +150,14 @@ show_header() {
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
-# Stylish Main Menu (Zero Emoji)
+# Main Menu
 show_menu() {
     echo -e " ${C}╔${HR}╗${N}"
     printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-36s${N}${D}%22s${N}  ${C}║${N}\n" "MAIN MENU" "[ SERVER MANAGER ]"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
     printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "SSL & Network Setup" "Certbot / Nginx"
-    printf " ${C}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Node Setup" "Install Daemon"
+    printf " ${C}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Node Setup" "Install + Config"
     printf " ${C}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Database Manager" "MySQL / MariaDB"
     printf " ${C}║${N}  ${V}${BOLD}[4]${N}  ${V}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Service Control" "Start / Stop / Restart"
     printf " ${C}║${N}  ${R}${BOLD}[5]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Uninstall Wings" "Panel-Safe Clean"
@@ -213,7 +248,6 @@ run_action() {
 public_ip_setup() {
     show_sub_header "SSL & NETWORK SETUP" "$G"
 
-    # Detect Public IP with live spinner
     printf "\e[?25l"
     local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
     local tmp_ip="/tmp/.spark_ip_$$"
@@ -232,7 +266,6 @@ public_ip_setup() {
     printf "\e[?25h"
     printf "\r ${G}● ${D}PUBLIC IP ${C}▸ ${W}${BOLD}%-30s${N}\n" "$PUBLIC_IP"
 
-    # Ask Domain for SSL
     echo -e "\n ${M}${BOLD}◈ DOMAIN CONFIGURATION${N}"
     echo -e " ${D}${HR}${N}"
     echo -ne " ${C}▸ ${W}Enter Domain for SSL ${D}(e.g., panel.example.com)${W}: ${C}"
@@ -248,7 +281,6 @@ public_ip_setup() {
 
     echo -e " ${G}✓ ${D}Target Domain ${C}▸ ${W}${BOLD}$DOMAIN${N}"
 
-    # Step 1: Update & Install Dependencies
     echo -e "\n ${M}${BOLD}◈ STEP 01 ${D}─ ${W}SYSTEM UPDATES & DATABASE${N}"
     echo -e " ${D}${HR}${N}"
 
@@ -256,7 +288,6 @@ public_ip_setup() {
     run_step 2 5 "Installing MySQL & MariaDB" apt install -y mysql-server mariadb-server
     run_step 3 5 "Starting database services" bash -c "systemctl enable mysql; systemctl enable mariadb; systemctl start mysql; systemctl start mariadb"
 
-    # Step 2: SSL Certificate
     echo -e "\n ${M}${BOLD}◈ STEP 02 ${D}─ ${W}SSL CERTIFICATE PROVISIONING${N}"
     echo -e " ${D}${HR}${N}"
 
@@ -268,12 +299,11 @@ public_ip_setup() {
     read -rp " Press Enter to return to menu..."
 }
 
-# Option 4: Wings Service Control (Start / Stop / Restart / Status / Logs)
+# Option 4: Wings Service Control
 wings_control() {
     while true; do
         show_sub_header "WINGS SERVICE CONTROL" "$V"
 
-        # Detect live Wings status
         local st_col="$Y"
         local st_txt="○ NOT INSTALLED"
         if [[ -f /etc/systemd/system/wings.service ]]; then
@@ -435,15 +465,15 @@ while true; do
         2)
             transition_anim "Launching Wings Node Setup"
             show_sub_header "WINGS NODE SETUP" "$C"
-            bash <(curl -s https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/first)
-            bash <(curl -s https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/second)
+            run_remote_script "Wings Installer (first)" "$FIRST_URL"
+            run_remote_script "Wings Setup (second)" "$SECOND_URL"
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
         3)
             transition_anim "Launching Database Manager"
             show_sub_header "DATABASE MANAGER" "$Y"
-            bash <(curl -s https://raw.githubusercontent.com/coding-ultra/Command-/main/d)
+            run_remote_script "Database Manager" "$DB_URL"
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
