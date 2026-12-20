@@ -1,0 +1,162 @@
+#!/bin/bash
+
+# Safe cursor restore & temp cleanup
+TMP_LOG="/tmp/.spark_db_setup_$$.log"
+cleanup() {
+    printf "\e[?25h\e[0m"
+    rm -f "$TMP_LOG"
+}
+trap 'cleanup; echo ""; exit 130' INT TERM
+trap 'cleanup' EXIT
+
+# Neon Cyber Color Palette (Matches Main Panel)
+M="\e[95m"          # Neon Magenta
+C="\e[96m"          # Electric Cyan
+G="\e[92m"          # Neon Green
+Y="\e[93m"          # Bright Yellow
+R="\e[91m"          # Bright Red
+W="\e[97m"          # Pure White
+D="\e[90m"          # Dim Gray
+V="\e[38;5;141m"    # Neon Violet
+BOLD="\e[1m"
+N="\e[0m"
+
+HR=$(printf '═%.0s' {1..65})
+THIN=$(printf '─%.0s' {1..65})
+
+box_empty() {
+    local col="${1:-$G}"
+    printf " ${col}║${N}%65s${col}║${N}\n" ""
+}
+
+# Section Divider (Banner-Free for Smooth Flow Inside run.sh)
+print_section() {
+    echo -e "\n ${M}${BOLD}◈ STEP $1 ${D}─ ${W}$2${N}"
+    echo -e " ${D}${THIN}${N}"
+}
+
+# Live Spinner + Progress Bar Runner
+run_step() {
+    local current=$1
+    local total=$2
+    local label=$3
+    shift 3
+
+    local width=20
+    local percent=$((current * 100 / total))
+    local filled=$((width * current / total))
+    local empty=$((width - filled))
+    local fbar=""
+    local ebar=""
+    for ((i=0; i<filled; i++)); do fbar+="█"; done
+    for ((i=0; i<empty; i++)); do ebar+="░"; done
+
+    "$@" > "$TMP_LOG" 2>&1 &
+    local pid=$!
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local idx=0
+
+    printf "\e[?25l"
+    while kill -0 "$pid" 2>/dev/null; do
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-31s${N}" "$percent" "$label..."
+        idx=$(( (idx + 1) % ${#spin[@]} ))
+        sleep 0.08
+    done
+    wait "$pid"
+    local rc=$?
+    printf "\e[?25h"
+
+    if [[ $rc -eq 0 ]]; then
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-31s${N}\n" "$percent" "$label"
+        return 0
+    else
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-31s${N}\n" "$percent" "$label (Failed)"
+        echo -e "\n ${R}▸ Error Details:${N}"
+        tail -n 5 "$TMP_LOG" | sed "s/^/   /"
+        echo ""
+        return "$rc"
+    fi
+}
+
+# Root / Sudo Prefix
+SUDO=""
+[[ "$EUID" -ne 0 ]] && SUDO="sudo"
+
+# Header Info (No Clear, Seamless Under Main Panel)
+echo -e " ${Y}▸${N} ${D}Module    :${N} ${W}${BOLD}SPARK TECH | SKA — Auto Database Setup${N}"
+echo -e " ${Y}▸${N} ${D}Mode      :${N} ${C}Remote Access Enabled • No Prompt${N}"
+
+# ===== Credentials Input =====
+print_section "01" "DATABASE CREDENTIALS"
+echo -ne " ${C}▸ ${W}Enter Database Username ${D}[default: root]${W}: ${C}"
+read -r DB_USER
+printf "${N}"
+
+echo -ne " ${C}▸ ${W}Enter Database Password ${D}[default: root]${W}: ${C}"
+read -r DB_PASS
+printf "${N}"
+
+DB_USER=${DB_USER:-root}
+DB_PASS=${DB_PASS:-root}
+
+# Escape single quotes for safe SQL execution
+DB_USER_ESC=${DB_USER//\'/\'\'}
+DB_PASS_ESC=${DB_PASS//\'/\'\'}
+
+echo -e "\n ${G}✓ ${D}Selected User ${C}▸ ${W}${BOLD}${DB_USER}${N}"
+
+TOTAL_STEPS=5
+
+# ===== Step 02: MariaDB Check & Install =====
+print_section "02" "MARIADB ENGINE CHECK"
+if ! command -v mysql >/dev/null 2>&1; then
+    run_step 1 $TOTAL_STEPS "Installing MariaDB server" bash -c "$SUDO apt update -y && $SUDO apt install -y mariadb-server mariadb-client && $SUDO systemctl enable --now mariadb" || exit 1
+else
+    run_step 1 $TOTAL_STEPS "Ensuring MariaDB is running" bash -c "$SUDO systemctl enable --now mariadb 2>/dev/null || $SUDO systemctl enable --now mysql 2>/dev/null || true"
+fi
+
+# ===== Step 03: Create / Update User & Privileges =====
+print_section "03" "USER & REMOTE PRIVILEGES"
+run_step 2 $TOTAL_STEPS "Configuring user '${DB_USER}'" bash -c "$SUDO mysql <<'MYSQL_SCRIPT'
+CREATE USER IF NOT EXISTS '${DB_USER_ESC}'@'%' IDENTIFIED BY '${DB_PASS_ESC}';
+ALTER USER '${DB_USER_ESC}'@'%' IDENTIFIED BY '${DB_PASS_ESC}';
+GRANT ALL PRIVILEGES ON *.* TO '${DB_USER_ESC}'@'%' WITH GRANT OPTION;
+FLUSH PRIVILEGES;
+MYSQL_SCRIPT" || exit 1
+
+# ===== Step 04: Remote Bind & Restart =====
+print_section "04" "REMOTE ACCESS & FIREWALL"
+CONF_FOUND=""
+for cfg in "/etc/mysql/mariadb.conf.d/50-server.cnf" "/etc/mysql/mysql.conf.d/mysqld.cnf"; do
+    if [[ -f "$cfg" ]]; then
+        CONF_FOUND="$cfg"
+        break
+    fi
+done
+
+if [[ -n "$CONF_FOUND" ]]; then
+    run_step 3 $TOTAL_STEPS "Setting bind-address 0.0.0.0" bash -c "if grep -qE '^[#[:space:]]*bind-address' '$CONF_FOUND'; then $SUDO sed -i 's/^[#[:space:]]*bind-address.*/bind-address = 0.0.0.0/' '$CONF_FOUND'; else echo 'bind-address = 0.0.0.0' | $SUDO tee -a '$CONF_FOUND' >/dev/null; fi"
+else
+    printf " ${Y}○ ${C}[${Y}████████████${D}░░░░░░░░${C}] ${Y} 60%% ${D}│ ${Y}%-31s${N}\n" "MySQL config not found (Skipped)"
+fi
+
+run_step 4 $TOTAL_STEPS "Restarting database service" bash -c "$SUDO systemctl restart mariadb 2>/dev/null || $SUDO systemctl restart mysql 2>/dev/null || true"
+
+if command -v ufw >/dev/null 2>&1; then
+    run_step 5 $TOTAL_STEPS "Opening firewall port 3306" $SUDO ufw allow 3306/tcp
+else
+    printf " ${G}✓ ${C}[${G}████████████████████${C}] ${G}100%% ${D}│ ${D}%-31s${N}\n" "UFW not installed (Skipped)"
+fi
+
+# ===== Complete Summary Card =====
+echo ""
+echo -e " ${G}╔${HR}╗${N}"
+printf " ${G}║${N}  ${G}${BOLD}✓  %-38s${N}${M}${BOLD}%20s${N}  ${G}║${N}\n" "DATABASE SETUP COMPLETE" "SPARK TECH | SKA"
+echo -e " ${G}╠${HR}╣${N}"
+box_empty "$G"
+printf " ${G}║${N}  ${C}▸${N} ${D}Username  :${N} ${W}${BOLD}%-47.47s${N}  ${G}║${N}\n" "$DB_USER"
+printf " ${G}║${N}  ${C}▸${N} ${D}Password  :${N} ${W}${BOLD}%-47.47s${N}  ${G}║${N}\n" "$DB_PASS"
+printf " ${G}║${N}  ${C}▸${N} ${D}Remote DB :${N} ${G}%-47.47s${N}  ${G}║${N}\n" "Enabled (0.0.0.0)"
+printf " ${G}║${N}  ${C}▸${N} ${D}Bind Port :${N} ${C}%-47.47s${N}  ${G}║${N}\n" "3306 / TCP"
+box_empty "$G"
+echo -e " ${G}╚${HR}╝${N}\n"
