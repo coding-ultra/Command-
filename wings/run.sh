@@ -4,8 +4,9 @@
 trap 'printf "\e[?25h\e[0m\n"; exit 0' INT TERM
 
 # Repository URLs (coding-ultra/Command-/wings)
-BASE_URL="https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/V1"
-WINGS_URL="${BASE_URL}/wings.sh"
+BASE_URL="https://raw.githubusercontent.com/coding-ultra/Command-/main/wings"
+WINGS_V1_URL="${BASE_URL}/V1/wings.sh"
+WINGS_V2_URL="${BASE_URL}/V2/wings.sh"
 DB_URL="${BASE_URL}/database"
 
 # Neon Cyber Color Palette
@@ -156,7 +157,7 @@ show_menu() {
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
     printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "SSL & Network Setup" "Certbot / Nginx"
-    printf " ${C}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Node Setup" "Install + Config"
+    printf " ${C}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Node Setup" "V1 & V2 Installers"
     printf " ${C}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Database Manager" "MySQL / MariaDB"
     printf " ${C}║${N}  ${V}${BOLD}[4]${N}  ${V}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Service Control" "Start / Stop / Restart"
     printf " ${C}║${N}  ${M}${BOLD}[5]${N}  ${M}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Logs & Debug" "Debug / Errors / Live"
@@ -314,6 +315,51 @@ public_ip_setup() {
     echo -e "\n ${D}${HR}${N}"
     echo -e " ${G}${BOLD}✓ COMPLETE${N} ${D}│${N} ${W}SSL setup finished for ${C}${DOMAIN}${N}\n"
     read -rp " Press Enter to return to menu..."
+}
+
+# Option 2: Wings Node Setup Sub-Menu (V1 & V2)
+wings_install_menu() {
+    while true; do
+        show_sub_header "WINGS NODE SETUP (V1 & V2)" "$C"
+
+        echo -e " ${C}╔${HR}╗${N}"
+        printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-36s${N}${D}%22s${N}  ${C}║${N}\n" "SELECT WINGS VERSION" "[ INSTALLER HUB ]"
+        echo -e " ${C}╠${HR}╣${N}"
+        box_empty "$C"
+        printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "PTERO V1 Installer" "wings/V1/wings.sh"
+        printf " ${C}║${N}  ${V}${BOLD}[2]${N}  ${V}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "PTERO V2 Installer" "wings/V2/wings.sh"
+        box_empty "$C"
+        echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
+        printf " ${C}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Back to Main Menu" "Return"
+        echo -e " ${C}╚${HR}╝${N}\n"
+
+        echo -e " ${C}╔═[${M}${BOLD}WINGS INSTALLER${N}${C}]═[${D}SELECT 0-2${C}]${N}"
+        echo -ne " ${C}╚═${M}❯ ${W}"
+        read -r vopt
+        printf "${N}"
+
+        case $vopt in
+            1)
+                transition_anim "Launching Wings V1 Installer"
+                run_remote_script "Wings V1 Installer (V1/wings.sh)" "$WINGS_V1_URL"
+                echo ""
+                read -rp " Press Enter to return to Wings menu..."
+                ;;
+            2)
+                transition_anim "Launching Wings V2 Installer"
+                run_remote_script "Wings V2 Installer (V2/wings.sh)" "$WINGS_V2_URL"
+                echo ""
+                read -rp " Press Enter to return to Wings menu..."
+                ;;
+            0|b|B)
+                return
+                ;;
+            *)
+                echo -e "\n ${R}✕ Invalid option! Please select 0-2${N}"
+                sleep 0.8
+                ;;
+        esac
+    done
 }
 
 # Option 4: Wings Service Control
@@ -609,10 +655,8 @@ while true; do
             public_ip_setup
             ;;
         2)
-            transition_anim "Launching Wings Node Setup"
-            run_remote_script "Wings All-in-One Setup (first)" "$WINGS_URL"
-            echo ""
-            read -rp " Press Enter to return to menu..."
+            transition_anim "Opening Wings Installer Menu"
+            wings_install_menu
             ;;
         3)
             transition_anim "Launching Database Manager"
