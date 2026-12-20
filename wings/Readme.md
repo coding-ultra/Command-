@@ -2,7 +2,7 @@
 
 # ✦ SPARK TECH | SKA  ✦
 
-**All-in-One Automated Pterodactyl Wings, SSL, Database & Debug Manager**
+**All-in-One Automated Pterodactyl V1 Wings, SSL, Database & Debug Manager**
 
 ![Platform](https://img.shields.io/badge/OS-Ubuntu%20%7C%20Debian-00E5FF?style=for-the-badge&logo=linux&logoColor=white)
 ![Shell](https://img.shields.io/badge/Built%20With-Bash-9D4EDD?style=for-the-badge&logo=gnu-bash&logoColor=white)
