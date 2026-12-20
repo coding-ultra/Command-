@@ -121,7 +121,7 @@ run_step() {
     fi
 }
 
-# Simple Section Title (Used Inside Sub-Modules)
+# Simple Section Title
 print_section() {
     echo -e "\n ${M}${BOLD}◈ STEP $1 ${D}─ ${W}$2${N}"
     echo -e " ${D}${LINE}${N}"
@@ -269,7 +269,6 @@ cleanup_conflicting_repos() {
         [[ -n "$f" ]] && sury_files+=("$f")
     done < <(grep -rlE '^[[:space:]]*(deb[[:space:]]|URIs:).*packages\.sury\.org/php' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || true)
 
-    # Remove duplicate php.list if another Sury source file already exists
     if [[ "${#sury_files[@]}" -gt 1 && -f /etc/apt/sources.list.d/php.list ]]; then
         if grep -q "packages.sury.org/php" /etc/apt/sources.list.d/php.list 2>/dev/null; then
             rm -f /etc/apt/sources.list.d/php.list
@@ -279,7 +278,6 @@ cleanup_conflicting_repos() {
         fi
     fi
 
-    # Restore missing keyring if referenced by an existing Sury source
     if grep -rqs "/usr/share/keyrings/sury-php.gpg" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
         if [[ ! -s /usr/share/keyrings/sury-php.gpg ]] && command -v curl >/dev/null 2>&1; then
             mkdir -p /usr/share/keyrings
@@ -305,7 +303,7 @@ update_system_packages() {
     DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" || return 1
 }
 
-# Step 2: OS-specific base utilities (avoids missing software-properties-common on Debian 13)
+# Step 2: OS-specific base utilities
 install_base_utilities() {
     if [[ "$OS_ID" == "ubuntu" ]]; then
         DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common curl ca-certificates gnupg lsb-release
@@ -392,17 +390,72 @@ install_stack_packages() {
     systemctl enable --now php8.3-fpm >/dev/null 2>&1 || true
 }
 
-# Setup MariaDB Database (idempotent)
+# Setup MariaDB Database (Grants both 127.0.0.1 and localhost)
 setup_database() {
     systemctl enable --now mariadb 2>/dev/null || systemctl enable --now mysql 2>/dev/null
     local DB_CMD="mysql"
     command -v mariadb >/dev/null 2>&1 && DB_CMD="mariadb"
 
-    "$DB_CMD" -e "CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`;"
-    "$DB_CMD" -e "CREATE USER IF NOT EXISTS '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASS}';"
-    "$DB_CMD" -e "ALTER USER '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASS}';"
-    "$DB_CMD" -e "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'127.0.0.1';"
-    "$DB_CMD" -e "FLUSH PRIVILEGES;"
+    "$DB_CMD" -e "CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`;" || return 1
+    "$DB_CMD" -e "CREATE USER IF NOT EXISTS '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASS}';" || return 1
+    "$DB_CMD" -e "ALTER USER '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASS}';" || return 1
+    "$DB_CMD" -e "CREATE USER IF NOT EXISTS '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASS}';" || return 1
+    "$DB_CMD" -e "ALTER USER '${DB_USER}'@'localhost' IDENTIFIED BY '${DB_PASS}';" || return 1
+    "$DB_CMD" -e "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'127.0.0.1';" || return 1
+    "$DB_CMD" -e "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'localhost';" || return 1
+    "$DB_CMD" -e "FLUSH PRIVILEGES;" || return 1
+}
+
+# Interactive DB Drop (Prompts for MariaDB root password & shows real errors)
+drop_db_interactive() {
+    local DB_CMD=""
+    if command -v mariadb >/dev/null 2>&1; then
+        DB_CMD="mariadb"
+    elif command -v mysql >/dev/null 2>&1; then
+        DB_CMD="mysql"
+    else
+        echo -e "\n ${Y}○ MariaDB/MySQL client not found — skipping database removal.${N}"
+        return 0
+    fi
+
+    systemctl start mariadb 2>/dev/null || systemctl start mysql 2>/dev/null || true
+
+    local DROP_SQL="DROP DATABASE IF EXISTS \`${DB_NAME}\`; DROP USER IF EXISTS '${DB_USER}'@'127.0.0.1'; DROP USER IF EXISTS '${DB_USER}'@'localhost'; DROP USER IF EXISTS '${DB_USER}'@'%'; FLUSH PRIVILEGES;"
+    local ROOT_PASS=""
+    local retry_db=""
+
+    while true; do
+        echo -e "\n ${C}▸ ${W}Enter MariaDB/MySQL root password to delete DB '${DB_NAME}'${N}"
+        echo -ne " ${D}  (Hidden input • Enter = no password • 'skip' = skip DB): ${N}"
+        read -rs ROOT_PASS
+        echo ""
+
+        if [[ "$ROOT_PASS" == "skip" ]]; then
+            echo -e " ${Y}○ Database deletion skipped.${N}"
+            return 0
+        fi
+
+        if [[ -n "$ROOT_PASS" ]]; then
+            if MYSQL_PWD="$ROOT_PASS" "$DB_CMD" -u root -e "$DROP_SQL" 2>"$TMP_LOG"; then
+                echo -e " ${G}✓ Database '${DB_NAME}' & user '${DB_USER}' deleted!${N}"
+                return 0
+            fi
+        else
+            if "$DB_CMD" -u root -e "$DROP_SQL" 2>"$TMP_LOG"; then
+                echo -e " ${G}✓ Database '${DB_NAME}' & user '${DB_USER}' deleted!${N}"
+                return 0
+            fi
+        fi
+
+        echo -e " ${R}✕ Failed to delete database!${N}"
+        tail -n 3 "$TMP_LOG" | sed "s/^/   /"
+        echo -ne " ${Y}▸ ${W}Try password again? ${D}(y/N)${W}: ${C}"
+        read -r retry_db
+        printf "${N}"
+        if [[ "$retry_db" != "y" && "$retry_db" != "Y" ]]; then
+            return 1
+        fi
+    done
 }
 
 # Setup Cron Jobs (no duplicates)
@@ -420,7 +473,7 @@ setup_cron_jobs() {
     } | crontab -
 }
 
-# Setup Nginx Reverse Proxy (Frontend dist + Backend port 6000)
+# Setup Nginx Reverse Proxy (Auto http2 syntax for Nginx 1.25+)
 setup_nginx() {
     local nginx_ver major minor
     local ssl_line="    listen 443 ssl http2;"
@@ -525,7 +578,7 @@ install_mythicaldash_v4() {
     echo -e " ${C}▸${N} ${D}Installer :${N} ${W}${BOLD}MythicalDash Remastered (V4) Auto Setup${N}"
     echo -e " ${C}▸${N} ${D}Detected  :${N} ${C}${OS_NAME}${N} ${D}│ Mode:${N} ${G}${OS_MODE}${N}"
 
-    # First Priority: Domain Input & Confirmation Loop
+    # Domain Input & Confirmation Loop
     while true; do
         echo -e "\n ${M}${BOLD}◈ DOMAIN SETUP${N}"
         echo -e " ${D}${LINE}${N}"
@@ -572,7 +625,7 @@ install_mythicaldash_v4() {
 
     local TOTAL_STEPS=13
 
-    # Step 1: OS Dependencies & PHP 8.3 (Merged os.sh)
+    # Step 1: OS Dependencies & PHP 8.3
     print_section "01" "SYSTEM PACKAGES & PHP 8.3"
     run_step 1  $TOTAL_STEPS "Updating system packages" update_system_packages || return 1
     run_step 2  $TOTAL_STEPS "Installing base utilities" install_base_utilities || return 1
@@ -595,7 +648,7 @@ install_mythicaldash_v4() {
 
     # Step 4: Production Build & Interactive CLI Setup
     print_section "04" "PRODUCTION BUILD & INTERACTIVE SETUP"
-    echo -e " ${Y}▸${N} ${D}DB Host:${N} ${W}127.0.0.1${N}  ${D}│ DB:${N} ${W}${DB_NAME}${N}  ${D}│ User:${N} ${W}${DB_USER}${N}  ${D}│ Pass:${N} ${W}${DB_PASS}${N}"
+    echo -e " ${Y}▸${N} ${D}DB Host:${N} ${W}127.0.0.1${N}  ${D}│ DB:${N} ${W}${DB_NAME}${N}  ${D}│ User:${N} ${W}${DB_USER}${N}  ${D}│ Pass:${N} ${W}${BOLD}${DB_PASS}${N}"
     echo -e " ${D}${LINE}${N}\n"
 
     cd "$PANEL_DIR" || return 1
@@ -603,14 +656,23 @@ install_mythicaldash_v4() {
     echo -e " ${C}▸${N} ${W}Running production build (make set-prod)...${N}"
     make set-prod || { echo -e "\n ${R}✕ make set-prod failed.${N}"; return 1; }
 
-    echo -e "\n ${C}▸${N} ${W}Running MythicalDash setup...${N}"
-    php8.3 mythicaldash setup
+    echo -e "\n ${C}▸${N} ${W}Running MythicalDash setup (Enter DB Password: ${BOLD}${DB_PASS}${N}${W})...${N}"
+    php8.3 mythicaldash setup || {
+        echo -e "\n ${R}✕ MythicalDash setup failed! Check the database password (${DB_PASS}) and try again.${N}"
+        return 1
+    }
 
     echo -e "\n ${C}▸${N} ${W}Running database migrations...${N}"
-    php8.3 mythicaldash migrate
+    php8.3 mythicaldash migrate || {
+        echo -e "\n ${R}✕ Database migration failed! Stopping before Nginx/Admin setup.${N}"
+        return 1
+    }
 
     echo -e "\n ${C}▸${N} ${W}Configuring Pterodactyl connection...${N}"
-    php8.3 mythicaldash pterodactyl configure
+    php8.3 mythicaldash pterodactyl configure || {
+        echo -e "\n ${R}✕ Pterodactyl configuration failed.${N}"
+        return 1
+    }
 
     # Step 5: Nginx Reverse Proxy & Admin Creation
     print_section "05" "NGINX PROXY & ADMIN ACCOUNT"
@@ -645,7 +707,7 @@ install_mythicaldash_v4() {
 }
 
 # ==========================================================
-# OPTION [2]: UNINSTALL MYTHICALDASH V4 (FULL CLEANUP)
+# OPTION [2]: UNINSTALL MYTHICALDASH V4 (INTERACTIVE DB DROP)
 # ==========================================================
 uninstall_mythicaldash_v4() {
     show_sub_header "UNINSTALL MYTHICALDASH V4" "$R"
@@ -667,18 +729,27 @@ uninstall_mythicaldash_v4() {
         return 0
     fi
 
+    drop_db_interactive || {
+        echo -ne " ${Y}▸ ${W}Continue deleting panel files anyway? ${D}(y/N)${W}: ${C}"
+        read -r cont_files
+        printf "${N}"
+        if [[ "$cont_files" != "y" && "$cont_files" != "Y" ]]; then
+            echo -e "\n ${D}○ Uninstall aborted.${N}"
+            return 1
+        fi
+    }
+
     echo ""
-    run_step 1 5 "Removing panel files" rm -rf "$PANEL_DIR"
-    run_step 2 5 "Cleaning Nginx & SSL files" rm -rf /etc/nginx/sites-enabled/MythicalDashRemastered.conf "$NGINX_CONF" "$CERT_DIR"
-    run_step 3 5 "Removing background cron jobs" bash -c "{ crontab -l 2>/dev/null | grep -v '${PANEL_DIR}/backend/storage/cron/runner' || true; } | crontab -"
-    run_step 4 5 "Dropping database & user" bash -c "DB_CMD=mysql; command -v mariadb >/dev/null 2>&1 && DB_CMD=mariadb; \$DB_CMD -e \"DROP DATABASE IF EXISTS \\\`${DB_NAME}\\\`; DROP USER IF EXISTS '${DB_USER}'@'127.0.0.1'; FLUSH PRIVILEGES;\" 2>/dev/null || true"
-    run_step 5 5 "Restarting Nginx service" bash -c 'systemctl restart nginx 2>/dev/null || true'
+    run_step 1 4 "Removing panel files" rm -rf "$PANEL_DIR"
+    run_step 2 4 "Cleaning Nginx & SSL files" rm -rf /etc/nginx/sites-enabled/MythicalDashRemastered.conf "$NGINX_CONF" "$CERT_DIR"
+    run_step 3 4 "Removing background cron jobs" bash -c "{ crontab -l 2>/dev/null | grep -v '${PANEL_DIR}/backend/storage/cron/runner' || true; } | crontab -"
+    run_step 4 4 "Restarting Nginx service" bash -c 'systemctl restart nginx 2>/dev/null || true'
 
     echo -e "\n ${D}${LINE}${N}"
     echo -e " ${G}${BOLD}✓ UNINSTALL COMPLETE${N} ${D}│${N} ${W}Server cleaned by ${M}${BOLD}SPARK TECH | SKA${N}"
 }
 
-# Exit Animation (Same Style as Wings & V3 Panel)
+# Exit Animation
 exit_animation() {
     clear
     printf "\e[?25l"
