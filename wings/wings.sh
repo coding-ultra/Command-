@@ -41,7 +41,7 @@ else
     ARCH="arm64"
 fi
 
-# Banner (SPARK TECH | SKA — Fixed Bracket Width)
+# Banner (SPARK TECH | SKA)
 show_banner() {
     clear
     printf "\e[?25l"
@@ -49,12 +49,12 @@ show_banner() {
     local lines=(
         " ${M}╔${HR}╗${N}"
         " ${M}║                                                                 ║${N}"
-        " ${M}║${C}${BOLD}█▀▀╗ █▀█╗ ▄▀█╗ █▀█╗ █▄▀╗${N}  ${W}${BOLD}▀█▀╗ █▀▀╗ █▀▀╗ █ █╗${N}${M}${BOLD}█▀▀╗ █▄▀╗ ▄▀█╗${N}  ${M}║${N}"
-        " ${M}║${V}${BOLD}▀▀█║ █▀▀╝ █▀█║ █▀▄║ █▀▄║${N}  ${C}${BOLD} █╔╝ █▀▀║ █╔═╝ █▀█║${N}${V}${BOLD}▀▀█║ █▀▄║ █▀█║${N}  ${M}║${N}"
-        " ${M}║${B}${BOLD}▀▀▀╝ ▀╝   ▀ ▀╝ ▀ ▀╝ ▀ ▀╝${N}  ${D}${BOLD} ▀╝  ▀▀▀╝ ▀▀▀╝ ▀ ▀╝${N}${B}${BOLD}▀▀▀╝ ▀ ▀╝ ▀ ▀╝${N}  ${M}║${N}"
+        " ${M}║  ${C}${BOLD}█▀▀╗ █▀█╗ ▄▀█╗ █▀█╗ █▄▀╗${N}  ${W}${BOLD}▀█▀╗ █▀▀╗ █▀▀╗ █ █╗${N}  ${M}${BOLD}█▀▀╗ █▄▀╗ ▄▀█╗${N}  ${M}║${N}"
+        " ${M}║  ${V}${BOLD}▀▀█║ █▀▀╝ █▀█║ █▀▄║ █▀▄║${N}  ${C}${BOLD} █╔╝ █▀▀║ █╔═╝ █▀█║${N}  ${V}${BOLD}▀▀█║ █▀▄║ █▀█║${N}  ${M}║${N}"
+        " ${M}║  ${B}${BOLD}▀▀▀╝ ▀╝   ▀ ▀╝ ▀ ▀╝ ▀ ▀╝${N}  ${D}${BOLD} ▀╝  ▀▀▀╝ ▀▀▀╝ ▀ ▀╝${N}  ${B}${BOLD}▀▀▀╝ ▀ ▀╝ ▀ ▀╝${N}  ${M}║${N}"
         " ${M}║                                                                 ║${N}"
         " ${M}╠${HR}╣${N}"
-        " ${M}║${C}✦${W}${BOLD}  SPARK TECH | SKA  ${M}•${W}  PTERODACTYL WINGS INSTALLER  ${C}✦${N}      ${M}║${N}"
+        " ${M}║     ${C}✦${W}${BOLD}  SPARK TECH | SKA  ${M}•${W}  PTERODACTYL WINGS INSTALLER  ${C}✦${N}      ${M}║${N}"
         " ${M}╠${HR}╣${N}"
     )
 
@@ -62,7 +62,7 @@ show_banner() {
         echo -e "$line"
         sleep 0.04
     done
-    printf " ${M}║${N}${G}● ONLINE${N}${D}│${N}${D}HOST: ${W}\%-14.14s${N}  ${D}│${N}  ${D}ARCH:${C}%-17.17s${N}${M}║${N}\n" "$SYS_HOST" "$ARCH ($RAW_ARCH)"
+    printf " ${M}║${N}  ${G}● ONLINE${N}  ${D}│${N}  ${D}HOST: ${W}%-14.14s${N}  ${D}│${N}  ${D}ARCH: ${C}%-17.17s${N}  ${M}║${N}\n" "$SYS_HOST" "$ARCH ($RAW_ARCH)"
     echo -e " ${M}╚${HR}╝${N}\n"
     printf "\e[?25h"
 }
@@ -73,7 +73,7 @@ print_section() {
     local title="$2"
     echo ""
     echo -e " ${C}╔${HR}╗${N}"
-    printf " ${C}║${N}  ${M}◈${N}  ${C}${BOLD}%-7s${N}${D}»${N}${W}${BOLD}\%-46s${N}  ${C}║${N}\n" "STEP $step_num" "$title"
+    printf " ${C}║${N}  ${M}◈${N}  ${C}${BOLD}%-7s${N}  ${D}»${N}  ${W}${BOLD}%-46s${N}  ${C}║${N}\n" "STEP $step_num" "$title"
     echo -e " ${C}╚${HR}╝${N}"
 }
 
@@ -101,8 +101,8 @@ run_step() {
 
     printf "\e[?25l"
     while kill -0 "$pid" 2>/dev/null; do
-        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}\%3d\%\%${D}│ ${W}\%-31s${N}" "$percent" "$label..."
-        idx=$(( (idx + 1) \%${#spin[@]} ))
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-31s${N}" "$percent" "$label..."
+        idx=$(( (idx + 1) % ${#spin[@]} ))
         sleep 0.08
     done
     wait "$pid"
@@ -110,9 +110,9 @@ run_step() {
     set -e
 
     if [[ $rc -eq 0 ]]; then
-        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}\%3d\%\%${D}│ ${W}\%-31s${N}\n" "$percent" "$label"
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-31s${N}\n" "$percent" "$label"
     else
-        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}\%3d\%\%${D}│ ${R}\%-31s${N}\n" "$percent" "$label (Failed)"
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-31s${N}\n" "$percent" "$label (Failed)"
         printf "\e[?25h"
         echo -e "\n ${R}▸ Error Details:${N}"
         tail -n 6 "$TMP_LOG" | sed "s/^/   /"
@@ -128,7 +128,7 @@ show_banner
 # Root Permission Check
 if [[ "$EUID" -ne 0 ]]; then
     echo -e " ${R}╔${HR}╗${N}"
-    printf " ${R}║${N}  ${R}${BOLD}✕ ACCESS DENIED${N}  ${D}│${N}  ${W}\%-41s${N}  ${R}║${N}\n" "Please run this installer as root (sudo)"
+    printf " ${R}║${N}  ${R}${BOLD}✕ ACCESS DENIED${N}  ${D}│${N}  ${W}%-41s${N}  ${R}║${N}\n" "Please run this installer as root (sudo)"
     echo -e " ${R}╚${HR}╝${N}\n"
     exit 1
 fi
@@ -136,7 +136,7 @@ fi
 TOTAL_STEPS=12
 
 # ------------------------
-# 1. Docker Install (Skips Re-install If Present)
+# 1. Docker Install
 # ------------------------
 print_section "01" "INSTALLING DOCKER ENGINE"
 if command -v docker >/dev/null 2>&1; then
@@ -154,7 +154,7 @@ GRUB_FILE="/etc/default/grub"
 if [[ -f "$GRUB_FILE" ]]; then
     run_step 3 $TOTAL_STEPS "Configuring GRUB swapaccount" bash -c 'sed -i '\''s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="swapaccount=1"/'\'' /etc/default/grub && (command -v update-grub >/dev/null 2>&1 && update-grub || true)'
 else
-    printf " ${Y}○ ${C}[${Y}█████${D}░░░░░░░░░░░░░░░${C}] ${Y} 25\%\%${D}│ ${D}\%-31s${N}\n" "GRUB not present (Skipped)"
+    printf " ${Y}○ ${C}[${Y}█████${D}░░░░░░░░░░░░░░░${C}] ${Y} 25%% ${D}│ ${D}%-31s${N}\n" "GRUB not present (Skipped)"
 fi
 
 # ------------------------
@@ -210,20 +210,20 @@ M="\e[95m"; C="\e[96m"; G="\e[92m"; W="\e[97m"; D="\e[90m"; B="\e[1m"; N="\e[0m"
 HR=$(printf "═%.0s" {1..58})
 echo ""
 echo -e " ${C}╔${HR}╗${N}"
-printf " ${C}║${N}  ${M}✦${N} ${W}${B}%-16s${N}${D}»${N}${C}${B}\%-31s${N}  ${C}║${N}\n" "SPARK TECH | SKA" "WINGS HELPER COMMANDS"
+printf " ${C}║${N}  ${M}✦${N} ${W}${B}%-16s${N}  ${D}»${N}  ${C}${B}%-31s${N}  ${C}║${N}\n" "SPARK TECH | SKA" "WINGS HELPER COMMANDS"
 echo -e " ${C}╠${HR}╣${N}"
-printf " ${C}║${N}${G}▸${N}${W}%-8s${D}:${N} ${C}\%-42s${N}  ${C}║${N}\n" "start"   "sudo systemctl start wings"
-printf " ${C}║${N}${G}▸${N}${W}%-8s${D}:${N} ${C}\%-42s${N}  ${C}║${N}\n" "stop"    "sudo systemctl stop wings"
-printf " ${C}║${N}${G}▸${N}${W}%-8s${D}:${N} ${C}\%-42s${N}  ${C}║${N}\n" "status"  "sudo systemctl status wings"
-printf " ${C}║${N}${G}▸${N}${W}%-8s${D}:${N} ${C}\%-42s${N}  ${C}║${N}\n" "restart" "sudo systemctl restart wings"
-printf " ${C}║${N}${G}▸${N}${W}%-8s${D}:${N} ${C}\%-42s${N}  ${C}║${N}\n" "logs"    "sudo journalctl -u wings -f"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "start"   "sudo systemctl start wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "stop"    "sudo systemctl stop wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "status"  "sudo systemctl status wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "restart" "sudo systemctl restart wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "logs"    "sudo journalctl -u wings -f"
 echo -e " ${C}╚${HR}╝${N}"
 echo ""
 EOF'
 run_step 12 $TOTAL_STEPS "Activating wing command" chmod +x /usr/local/bin/wing
 
 # ------------------------
-# 7. Built-in Wings Node Configuration (Replaces separate 'second' file)
+# 7. Built-in Wings Node Configuration
 # ------------------------
 set +e
 print_section "07" "WINGS NODE CONFIGURATION"
@@ -232,19 +232,19 @@ configure_wings_interactive() {
     while true; do
         echo ""
         echo -e " ${V}╔${HR}╗${N}"
-        printf " ${V}║${N}${M}◈${N}${W}${BOLD}\%-36s${N}${D}\%22s${N}  ${V}║${N}\n" "CONFIGURE WINGS NODE" "[ /etc/pterodactyl ]"
+        printf " ${V}║${N}  ${M}◈${N}  ${W}${BOLD}%-36s${N}${D}%22s${N}  ${V}║${N}\n" "CONFIGURE WINGS NODE" "[ /etc/pterodactyl ]"
         echo -e " ${V}╠${HR}╣${N}"
         box_empty "$V"
-        printf " ${V}║${N}${G}${BOLD}[1]${N}  ${G}▸${N} ${W}\%-30s${N}${D}\%24s${N}  ${V}║${N}\n" "Auto-Deploy Command" "Paste from Panel"
-        printf " ${V}║${N}${C}${BOLD}[2]${N}  ${C}▸${N} ${W}\%-30s${N}${D}\%24s${N}  ${V}║${N}\n" "Manual Setup" "URL + Token + Node ID"
-        printf " ${V}║${N}${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}\%-30s${N}${D}\%24s${N}  ${V}║${N}\n" "Paste config.yml" "Direct YAML Config"
+        printf " ${V}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Auto-Deploy Command" "Paste from Panel"
+        printf " ${V}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Manual Setup" "URL + Token + Node ID"
+        printf " ${V}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Paste config.yml" "Direct YAML Config"
         box_empty "$V"
         echo -e " ${V}║  ${D}${THIN}${V}  ║${N}"
-        printf " ${V}║${N}${D}${BOLD}[0]${N}  ${D}▸${N} ${D}\%-30s${N}${D}\%24s${N}  ${V}║${N}\n" "Skip Configuration" "Configure Later"
+        printf " ${V}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Skip Configuration" "Configure Later"
         echo -e " ${V}╚${HR}╝${N}\n"
 
         echo -e " ${V}╔═[${C}${BOLD}NODE CONFIG${N}${V}]═[${D}SELECT 0-3${V}]${N}"
-        echo -ne " ${V}╚═${M}❯${W}"
+        echo -ne " ${V}╚═${M}❯ ${W}"
         read -r copt
         printf "${N}"
 
@@ -252,7 +252,7 @@ configure_wings_interactive() {
             1)
                 echo -e "\n ${C}▸${N} ${W}Paste the Auto-Deploy command from Pterodactyl Panel:${N}"
                 echo -e " ${D}  Example: cd /etc/pterodactyl && sudo wings configure --panel-url ... --token ... --node 1${N}"
-                echo -ne " ${M}❯${C}"
+                echo -ne " ${M}❯ ${C}"
                 read -r DEPLOY_CMD
                 printf "${N}"
 
@@ -267,10 +267,10 @@ configure_wings_interactive() {
                     systemctl restart wings 2>/dev/null || systemctl start wings 2>/dev/null
                     return 0
                 else
-                    echo -e "\n ${Y}▸ Failed? If this is an SSL certificate error, retry with --allow-insecure? (y/N): ${C}\c"
+                    echo -ne "\n ${Y}▸ Failed? If this is an SSL error, retry with --allow-insecure? (y/N): ${C}"
                     read -r retry_ssl
                     printf "${N}"
-                    if [[ "$retry_ssl" == "y" \vert{}\vert{} "$retry_ssl" == "Y" ]]; then
+                    if [[ "$retry_ssl" == "y" || "$retry_ssl" == "Y" ]]; then
                         if bash -c "$DEPLOY_CMD --allow-insecure"; then
                             echo -e " ${G}✓ Wings configured with --allow-insecure!${N}"
                             systemctl restart wings 2>/dev/null || systemctl start wings 2>/dev/null
@@ -282,26 +282,26 @@ configure_wings_interactive() {
                 ;;
             2)
                 echo ""
-                echo -ne " ${C}▸ ${W}Panel URL${D}(e.g. https://panel.example.com)${W}:${C}"
+                echo -ne " ${C}▸ ${W}Panel URL ${D}(e.g. https://panel.example.com)${W}: ${C}"
                 read -r PANEL_URL
                 printf "${N}"
-                echo -ne " ${C}▸ ${W}Node Token:${C}"
+                echo -ne " ${C}▸ ${W}Node Token: ${C}"
                 read -r NODE_TOKEN
                 printf "${N}"
-                echo -ne " ${C}▸ ${W}Node ID${D}(e.g. 1)${W}:${C}"
+                echo -ne " ${C}▸ ${W}Node ID ${D}(e.g. 1)${W}: ${C}"
                 read -r NODE_ID
                 printf "${N}"
-                echo -ne " ${C}▸${W}Allow Insecure SSL? ${D}(y/N)${W}:${C}"
+                echo -ne " ${C}▸ ${W}Allow Insecure SSL? ${D}(y/N)${W}: ${C}"
                 read -r ALLOW_INS
                 printf "${N}"
 
-                if [[ -z "$PANEL_URL" || -z "$NODE_TOKEN" \vert{}\vert{} -z "$NODE_ID" ]]; then
+                if [[ -z "$PANEL_URL" || -z "$NODE_TOKEN" || -z "$NODE_ID" ]]; then
                     echo -e " ${R}✕ Panel URL, Token, and Node ID are all required.${N}"
                     continue
                 fi
 
                 local extra_flag=""
-                [[ "$ALLOW_INS" == "y" \vert{}\vert{} "$ALLOW_INS" == "Y" ]] && extra_flag="--allow-insecure"
+                [[ "$ALLOW_INS" == "y" || "$ALLOW_INS" == "Y" ]] && extra_flag="--allow-insecure"
 
                 echo -e "\n ${C}▸ Running wings configure...${N}"
                 if (cd /etc/pterodactyl && /usr/local/bin/wings configure --panel-url "$PANEL_URL" --token "$NODE_TOKEN" --node "$NODE_ID" $extra_flag); then
@@ -313,8 +313,8 @@ configure_wings_interactive() {
                 fi
                 ;;
             3)
-                echo -e "\n ${C}▸${N} ${W}Paste your full${C}config.yml${W} below.${N}"
-                echo -e " ${Y}▸${N} ${D}When finished, type${W}${BOLD}END${N}${D} on a new line and press Enter:${N}\n"
+                echo -e "\n ${C}▸${N} ${W}Paste your full ${C}config.yml${W} below.${N}"
+                echo -e " ${Y}▸${N} ${D}When finished, type ${W}${BOLD}END${N}${D} on a new line and press Enter:${N}\n"
                 : > /etc/pterodactyl/config.yml
                 while IFS= read -r yaml_line; do
                     [[ "$yaml_line" == "END" ]] && break
