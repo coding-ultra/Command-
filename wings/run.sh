@@ -5,9 +5,8 @@ trap 'printf "\e[?25h\e[0m\n"; exit 0' INT TERM
 
 # Repository URLs (coding-ultra/Command-/wings)
 BASE_URL="https://raw.githubusercontent.com/coding-ultra/Command-/main/wings"
-FIRST_URL="${BASE_URL}/first"
-SECOND_URL="${BASE_URL}/second"
-DB_URL="https://raw.githubusercontent.com/sdgamer8263-sketch/Wings-setup/main/D"
+WINGS_URL="${BASE_URL}/wings.sh"
+DB_URL="${BASE_URL}/database"
 
 # Neon Cyber Color Palette
 M="\e[95m"          # Neon Magenta
@@ -611,16 +610,14 @@ while true; do
             ;;
         2)
             transition_anim "Launching Wings Node Setup"
-            show_sub_header "WINGS NODE SETUP" "$C"
-            run_remote_script "Wings Installer (first)" "$FIRST_URL"
-            run_remote_script "Wings Setup (second)" "$SECOND_URL"
+            run_remote_script "Wings All-in-One Setup (first)" "$WINGS_URL"
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
         3)
             transition_anim "Launching Database Manager"
             show_sub_header "DATABASE MANAGER" "$Y"
-            run_remote_script "Database Manager" "$DB_URL"
+            run_remote_script "Database Manager (database)" "$DB_URL"
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
