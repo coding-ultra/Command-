@@ -48,7 +48,7 @@ type_text() {
     done
 }
 
-# Safe Remote Script Runner (Keeps Interactive Input + Cache Bust + CRLF Fix)
+# Safe Remote Script Runner (Interactive TTY + Cache Bust + CRLF Fix)
 run_remote_script() {
     local label="$1"
     local url="$2"
@@ -160,10 +160,11 @@ show_menu() {
     printf " ${C}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Node Setup" "Install + Config"
     printf " ${C}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Database Manager" "MySQL / MariaDB"
     printf " ${C}║${N}  ${V}${BOLD}[4]${N}  ${V}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Service Control" "Start / Stop / Restart"
-    printf " ${C}║${N}  ${R}${BOLD}[5]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Uninstall Wings" "Panel-Safe Clean"
+    printf " ${C}║${N}  ${M}${BOLD}[5]${N}  ${M}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Wings Logs & Debug" "Debug / Errors / Live"
+    printf " ${C}║${N}  ${R}${BOLD}[6]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Uninstall Wings" "Panel-Safe Clean"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
-    printf " ${C}║${N}  ${M}${BOLD}[0]${N}  ${M}▸${N} ${D}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Exit Control Panel" "Close Session"
+    printf " ${C}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-30s${N}${D}%24s${N}  ${C}║${N}\n" "Exit Control Panel" "Close Session"
     echo -e " ${C}╚${HR}╝${N}\n"
 }
 
@@ -216,7 +217,7 @@ run_step() {
     printf "\e[?25h"
 }
 
-# Quick Action Spinner (For Wings Start / Stop / Restart)
+# Quick Action Spinner
 run_action() {
     local label="$1"
     shift
@@ -242,6 +243,23 @@ run_action() {
         printf "\r ${R}✕ ${R}${BOLD}%-45s${N}\n" "$label — Failed (Is Wings installed?)"
     fi
     sleep 0.9
+}
+
+# Helper: Get Live Wings State
+get_wings_status() {
+    WINGS_ST_COL="$Y"
+    WINGS_ST_TXT="○ NOT INSTALLED"
+    if [[ -f /etc/systemd/system/wings.service ]]; then
+        local state
+        state=$(systemctl is-active wings 2>/dev/null || true)
+        if [[ "$state" == "active" ]]; then
+            WINGS_ST_COL="$G"
+            WINGS_ST_TXT="● RUNNING"
+        else
+            WINGS_ST_COL="$R"
+            WINGS_ST_TXT="● STOPPED ($state)"
+        fi
+    fi
 }
 
 # Option 1: SSL & Public IP Setup
@@ -303,36 +321,22 @@ public_ip_setup() {
 wings_control() {
     while true; do
         show_sub_header "WINGS SERVICE CONTROL" "$V"
-
-        local st_col="$Y"
-        local st_txt="○ NOT INSTALLED"
-        if [[ -f /etc/systemd/system/wings.service ]]; then
-            local state
-            state=$(systemctl is-active wings 2>/dev/null || true)
-            if [[ "$state" == "active" ]]; then
-                st_col="$G"
-                st_txt="● RUNNING"
-            else
-                st_col="$R"
-                st_txt="● STOPPED ($state)"
-            fi
-        fi
+        get_wings_status
 
         echo -e " ${V}╔${HR}╗${N}"
-        printf " ${V}║${N}  ${D}WINGS DAEMON${N}   ${D}│${N}   ${D}STATUS:${N} ${st_col}${BOLD}%-34s${N}  ${V}║${N}\n" "$st_txt"
+        printf " ${V}║${N}  ${D}WINGS DAEMON${N}   ${D}│${N}   ${D}STATUS:${N} ${WINGS_ST_COL}${BOLD}%-34s${N}  ${V}║${N}\n" "$WINGS_ST_TXT"
         echo -e " ${V}╠${HR}╣${N}"
         box_empty "$V"
         printf " ${V}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Start Wings" "systemctl start wings"
         printf " ${V}║${N}  ${R}${BOLD}[2]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Stop Wings" "systemctl stop wings"
         printf " ${V}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Restart Wings" "systemctl restart wings"
         printf " ${V}║${N}  ${C}${BOLD}[4]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Check Wings Status" "Detailed Service Info"
-        printf " ${V}║${N}  ${M}${BOLD}[5]${N}  ${M}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Live Wings Logs" "Press Ctrl+C to Exit"
         box_empty "$V"
         echo -e " ${V}║  ${D}${THIN}${V}  ║${N}"
         printf " ${V}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Back to Main Menu" "Return"
         echo -e " ${V}╚${HR}╝${N}\n"
 
-        echo -e " ${V}╔═[${C}${BOLD}WINGS CONTROL${N}${V}]═[${D}SELECT 0-5${V}]${N}"
+        echo -e " ${V}╔═[${C}${BOLD}WINGS CONTROL${N}${V}]═[${D}SELECT 0-4${V}]${N}"
         echo -ne " ${V}╚═${M}❯ ${W}"
         read -r wopt
         printf "${N}"
@@ -353,11 +357,154 @@ wings_control() {
                 echo ""
                 read -rp " Press Enter to continue..."
                 ;;
-            5)
-                echo -e "\n ${C}▸ Streaming live logs (Press Ctrl+C to return)...${N}\n"
-                trap ':' INT
+            0|b|B)
+                return
+                ;;
+            *)
+                echo -e "\n ${R}✕ Invalid option! Please select 0-4${N}"
+                sleep 0.8
+                ;;
+        esac
+    done
+}
+
+# Option 5: Wings Logs & Debug Suite
+wings_logs() {
+    while true; do
+        show_sub_header "WINGS LOGS & DEBUG" "$M"
+        get_wings_status
+
+        echo -e " ${M}╔${HR}╗${N}"
+        printf " ${M}║${N}  ${D}LOG ENGINE${N}     ${D}│${N}   ${D}STATUS:${N} ${WINGS_ST_COL}${BOLD}%-34s${N}  ${M}║${N}\n" "$WINGS_ST_TXT"
+        echo -e " ${M}╠${HR}╣${N}"
+        box_empty "$M"
+        printf " ${M}║${N}  ${M}${BOLD}[1]${N}  ${M}▸${N} ${W}%-30s${N}${D}%24s${N}  ${M}║${N}\n" "Wings Debug Mode" "Live wings --debug"
+        printf " ${M}║${N}  ${R}${BOLD}[2]${N}  ${R}▸${N} ${W}%-30s${N}${D}%24s${N}  ${M}║${N}\n" "Errors & Issues Only" "Filter Fatal/Error/TLS"
+        printf " ${M}║${N}  ${C}${BOLD}[3]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${M}║${N}\n" "Live Service Logs" "journalctl -u wings -f"
+        printf " ${M}║${N}  ${Y}${BOLD}[4]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${M}║${N}\n" "Last 100 Log Lines" "Quick Snapshot"
+        printf " ${M}║${N}  ${G}${BOLD}[5]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${M}║${N}\n" "Quick Diagnostics" "Config / Docker / SSL"
+        box_empty "$M"
+        echo -e " ${M}║  ${D}${THIN}${M}  ║${N}"
+        printf " ${M}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-30s${N}${D}%24s${N}  ${M}║${N}\n" "Back to Main Menu" "Return"
+        echo -e " ${M}╚${HR}╝${N}\n"
+
+        echo -e " ${M}╔═[${C}${BOLD}WINGS LOGS & DEBUG${N}${M}]═[${D}SELECT 0-5${M}]${N}"
+        echo -ne " ${M}╚═${C}❯ ${W}"
+        read -r lopt
+        printf "${N}"
+
+        case $lopt in
+            1)
+                show_sub_header "WINGS DEBUG MODE (wings --debug)" "$M"
+                if [[ ! -x /usr/local/bin/wings ]] && ! command -v wings >/dev/null 2>&1; then
+                    echo -e " ${R}✕ Wings binary not found at /usr/local/bin/wings.${N}\n"
+                    read -rp " Press Enter to continue..."
+                    continue
+                fi
+
+                local was_active
+                was_active=$(systemctl is-active wings 2>/dev/null || true)
+                if [[ "$was_active" == "active" ]]; then
+                    echo -e " ${Y}▸ Stopping background Wings service to avoid port conflicts...${N}"
+                    sudo systemctl stop wings >/dev/null 2>&1 || true
+                fi
+
+                echo -e " ${C}▸ Starting Wings in DEBUG mode (Press Ctrl+C to stop & return)...${N}"
+                echo -e " ${D}${HR}${N}\n"
+
+                trap 'echo ""' INT
+                if [[ -x /usr/local/bin/wings ]]; then
+                    sudo /usr/local/bin/wings --debug || true
+                else
+                    sudo wings --debug || true
+                fi
+                trap 'printf "\e[?25h\e[0m\n"; exit 0' INT TERM
+
+                echo -e "\n ${D}${HR}${N}"
+                if [[ "$was_active" == "active" ]]; then
+                    run_action "Restoring Wings background service" sudo systemctl start wings
+                else
+                    echo -ne " ${C}▸ ${W}Start Wings background service now? ${D}(Y/n)${W}: ${C}"
+                    read -r rst
+                    printf "${N}"
+                    if [[ "$rst" != "n" && "$rst" != "N" ]]; then
+                        run_action "Starting Wings background service" sudo systemctl start wings
+                    fi
+                fi
+                read -rp " Press Enter to return to log menu..."
+                ;;
+            2)
+                show_sub_header "WINGS ERRORS & ISSUES FILTER" "$R"
+                echo -e " ${D}Scanning recent Wings logs for errors, warnings, SSL & auth issues...${N}"
+                echo -e " ${D}${HR}${N}\n"
+
+                local err_out=""
+                err_out=$(sudo journalctl -u wings -n 300 --no-pager 2>/dev/null | grep -iE "error|fatal|warn|fail|panic|refused|denied|certificate|tls|token|bind|timeout|missing|invalid" | tail -n 40 || true)
+
+                if [[ -z "$err_out" && -f /var/log/pterodactyl/wings.log ]]; then
+                    err_out=$(grep -iE "error|fatal|warn|fail|panic|refused|denied|certificate|tls|token|bind|timeout|missing|invalid" /var/log/pterodactyl/wings.log | tail -n 40 || true)
+                fi
+
+                if [[ -n "$err_out" ]]; then
+                    echo -e "${R}${err_out}${N}"
+                else
+                    echo -e " ${G}✓ No errors or issues found in recent Wings logs.${N}"
+                fi
+
+                echo -e "\n ${D}${HR}${N}"
+                read -rp " Press Enter to continue..."
+                ;;
+            3)
+                show_sub_header "LIVE WINGS SERVICE LOGS" "$C"
+                echo -e " ${C}▸ Streaming live journalctl logs (Press Ctrl+C to return)...${N}"
+                echo -e " ${D}${HR}${N}\n"
+
+                trap 'echo ""' INT
                 sudo journalctl -u wings -f -n 50 || true
-                trap 'printf "\e[?25h\e[0m\n"; exit 0' INT
+                trap 'printf "\e[?25h\e[0m\n"; exit 0' INT TERM
+
+                echo -e "\n ${D}${HR}${N}"
+                read -rp " Press Enter to return to log menu..."
+                ;;
+            4)
+                show_sub_header "LAST 100 WINGS LOG LINES" "$Y"
+                sudo journalctl -u wings -n 100 --no-pager 2>/dev/null || echo -e " ${R}✕ Unable to read journalctl logs.${N}"
+                echo -e "\n ${D}${HR}${N}"
+                read -rp " Press Enter to continue..."
+                ;;
+            5)
+                show_sub_header "WINGS QUICK DIAGNOSTICS" "$G"
+
+                local d_st w_st cfg_st ssl_st p8080 p2022
+                d_st=$(systemctl is-active docker 2>/dev/null || echo "inactive")
+                w_st=$(systemctl is-active wings 2>/dev/null || echo "inactive")
+
+                if [[ -f /etc/pterodactyl/config.yml && -s /etc/pterodactyl/config.yml ]]; then
+                    cfg_st="${G}Present (/etc/pterodactyl/config.yml)${N}"
+                else
+                    cfg_st="${R}Missing or Empty (/etc/pterodactyl/config.yml)${N}"
+                fi
+
+                if [[ -f /etc/certs/wing/fullchain.pem && -f /etc/certs/wing/privkey.pem ]]; then
+                    ssl_st="${G}Self-Signed Found (/etc/certs/wing/)${N}"
+                elif ls /etc/letsencrypt/live/*/fullchain.pem >/dev/null 2>&1; then
+                    ssl_st="${G}Let's Encrypt Cert Found${N}"
+                else
+                    ssl_st="${Y}No Standard SSL Cert Detected${N}"
+                fi
+
+                p8080=$(ss -tulpn 2>/dev/null | grep -E ":8080\b" | head -n 1 || echo "Not listening")
+                p2022=$(ss -tulpn 2>/dev/null | grep -E ":2022\b" | head -n 1 || echo "Not listening")
+
+                echo -e " ${C}▸${N} ${D}Docker Service :${N} ${W}${BOLD}${d_st}${N}"
+                echo -e " ${C}▸${N} ${D}Wings Service  :${N} ${W}${BOLD}${w_st}${N}"
+                echo -e " ${C}▸${N} ${D}Config File    :${N} ${cfg_st}"
+                echo -e " ${C}▸${N} ${D}SSL Certs      :${N} ${ssl_st}"
+                echo -e " ${C}▸${N} ${D}Port 8080      :${N} ${W}${p8080}${N}"
+                echo -e " ${C}▸${N} ${D}Port 2022 SFTP :${N} ${W}${p2022}${N}"
+
+                echo -e "\n ${D}${HR}${N}"
+                read -rp " Press Enter to continue..."
                 ;;
             0|b|B)
                 return
@@ -370,7 +517,7 @@ wings_control() {
     done
 }
 
-# Option 5: Uninstall Wings (Panel Safe)
+# Option 6: Uninstall Wings (Panel Safe)
 uninstall_wings() {
     show_sub_header "UNINSTALL WINGS (PANEL SAFE)" "$R"
 
@@ -452,7 +599,7 @@ while true; do
     show_header
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}SPARK TECH | SKA${N}${C}]═[${D}SELECT 0-5${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}SPARK TECH | SKA${N}${C}]═[${D}SELECT 0-6${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r opt
     printf "${N}"
@@ -482,6 +629,10 @@ while true; do
             wings_control
             ;;
         5)
+            transition_anim "Opening Wings Logs & Debug"
+            wings_logs
+            ;;
+        6)
             transition_anim "Opening Wings Uninstaller"
             uninstall_wings
             ;;
@@ -490,7 +641,7 @@ while true; do
             exit 0
             ;;
         *)
-            echo -e "\n ${R}✕ Invalid option! Please select 0-5${N}"
+            echo -e "\n ${R}✕ Invalid option! Please select 0-6${N}"
             sleep 0.9
             ;;
     esac
