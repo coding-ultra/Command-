@@ -4,7 +4,7 @@
 trap 'printf "\e[?25h\e[0m\n"; exit 0' INT TERM
 
 # Repository URLs (coding-ultra/Command-/wings)
-BASE_URL="https://raw.githubusercontent.com/coding-ultra/Command-/main/wings"
+BASE_URL="https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/V1"
 WINGS_URL="${BASE_URL}/wings.sh"
 DB_URL="${BASE_URL}/database"
 
