@@ -1,0 +1,169 @@
+#!/bin/bash
+set -e
+
+# Safe cursor restore & temp cleanup
+TMP_LOG="/tmp/.spark_wings_install_$$.log"
+cleanup() {
+    printf "\e[?25h\e[0m"
+    rm -f "$TMP_LOG"
+}
+trap 'cleanup; echo ""; exit 130' INT TERM
+trap 'cleanup' EXIT
+
+# Neon Cyber Palette (Matches Main Panel)
+M="\e[95m"          # Neon Magenta
+C="\e[96m"          # Electric Cyan
+G="\e[92m"          # Neon Green
+Y="\e[93m"          # Bright Yellow
+R="\e[91m"          # Bright Red
+W="\e[97m"          # Pure White
+D="\e[90m"          # Dim Gray
+V="\e[38;5;141m"    # Neon Violet
+BOLD="\e[1m"
+N="\e[0m"
+
+THIN=$(printf '─%.0s' {1..65})
+
+# Simple Section Title (No Banner)
+print_section() {
+    echo -e "\n ${M}${BOLD}◈ STEP $1 ${D}─${W}$2${N}"
+    echo -e " ${D}${THIN}${N}"
+}
+
+# Live Spinner + Progress Bar
+run_step() {
+    local current=$1
+    local total=$2
+    local label=$3
+    shift 3
+
+    local width=20
+    local percent=$((current * 100 / total))
+    local filled=$((width * current / total))
+    local empty=$((width - filled))
+    local fbar=""
+    local ebar=""
+    for ((i=0; i<filled; i++)); do fbar+="█"; done
+    for ((i=0; i<empty; i++)); do ebar+="░"; done
+
+    set +e
+    "$@" > "$TMP_LOG" 2>&1 &
+    local pid=$!
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local idx=0
+
+    printf "\e[?25l"
+    while kill -0 "$pid" 2>/dev/null; do
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}\%3d\%\%${D}│ ${W}\%-31s${N}" "$percent" "$label..."
+        idx=$(( (idx + 1) \%${#spin[@]} ))
+        sleep 0.08
+    done
+    wait "$pid"
+    local rc=$?
+    set -e
+
+    if [[ $rc -eq 0 ]]; then
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}\%3d\%\%${D}│ ${W}\%-31s${N}\n" "$percent" "$label"
+    else
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}\%3d\%\%${D}│ ${R}\%-31s${N}\n" "$percent" "$label (Failed)"
+        printf "\e[?25h"
+        echo -e "\n ${R}▸ Error Details:${N}"
+        tail -n 6 "$TMP_LOG" | sed "s/^/   /"
+        echo ""
+        exit "$rc"
+    fi
+    printf "\e[?25h"
+}
+
+# Root Check
+if [[ "$EUID" -ne 0 ]]; then
+    echo -e "\n ${R}✕ Please run as root (sudo).${N}\n"
+    exit 1
+fi
+
+# Detect Architecture
+RAW_ARCH=$(uname -m)
+if [[ "$RAW_ARCH" == "x86_64" ]]; then
+    ARCH="amd64"
+else
+    ARCH="arm64"
+fi
+
+echo -e " ${C}▸${N}${D}Installer :${N}${W}${BOLD}SPARK TECH \vert{} SKA — Wings Setup${N}"
+echo -e " ${C}▸${N} ${D}Detected  :${N} ${C}${ARCH} (${RAW_ARCH})${N}"
+
+TOTAL_STEPS=12
+
+# 1. Docker Install
+print_section "01" "DOCKER ENGINE"
+run_step 1  $TOTAL_STEPS "Installing Docker Engine" bash -c 'curl -sSL https://get.docker.com/ | CHANNEL=stable bash'
+run_step 2  $TOTAL_STEPS "Enabling Docker service" systemctl enable --now docker
+
+# 2. Update GRUB
+print_section "02" "SYSTEM & GRUB"
+GRUB_FILE="/etc/default/grub"
+if [[ -f "$GRUB_FILE" ]]; then
+    run_step 3  $TOTAL_STEPS "Updating GRUB swapaccount" bash -c 'sed -i '\''s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="swapaccount=1"/'\'' /etc/default/grub && (command -v update-grub >/dev/null 2>&1 && update-grub || true)'
+else
+    printf " ${Y}○ ${C}[${Y}█████${D}░░░░░░░░░░░░░░░${C}] ${Y} 25\%\%${D}│ ${D}\%-31s${N}\n" "GRUB not present (Skipped)"
+fi
+
+# 3. Wings Install
+print_section "03" "PTERODACTYL WINGS"
+run_step 4  $TOTAL_STEPS "Creating /etc/pterodactyl" mkdir -p /etc/pterodactyl
+run_step 5  $TOTAL_STEPS "Downloading Wings ($ARCH)" curl -fsSL -o /usr/local/bin/wings "https://github.com/pterodactyl/wings/releases/latest/download/wings_linux_${ARCH}"
+run_step 6  $TOTAL_STEPS "Setting permissions" chmod u+x /usr/local/bin/wings
+
+# 4. Wings Service
+print_section "04" "SYSTEMD SERVICE"
+WINGS_SERVICE_FILE="/etc/systemd/system/wings.service"
+run_step 7  $TOTAL_STEPS "Creating wings.service" bash -c "cat <<'EOF' > $WINGS_SERVICE_FILE
+[Unit]
+Description=Pterodactyl Wings Daemon
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+User=root
+WorkingDirectory=/etc/pterodactyl
+LimitNOFILE=4096
+PIDFile=/var/run/wings/daemon.pid
+ExecStart=/usr/local/bin/wings
+Restart=on-failure
+StartLimitInterval=180
+StartLimitBurst=30
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+EOF"
+run_step 8  $TOTAL_STEPS "Reloading systemd" systemctl daemon-reload
+run_step 9  $TOTAL_STEPS "Enabling Wings service" systemctl enable wings
+
+# 5. SSL Certificate
+print_section "05" "SSL CERTIFICATE"
+run_step 10 $TOTAL_STEPS "Generating SSL certificate" bash -c 'mkdir -p /etc/certs/wing && openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 -subj "/C=NA/ST=NA/L=NA/O=NA/CN=Generic SSL Certificate" -keyout /etc/certs/wing/privkey.pem -out /etc/certs/wing/fullchain.pem'
+
+# 6. Helper Command
+print_section "06" "HELPER COMMAND (wing)"
+run_step 11 $TOTAL_STEPS "Creating wing helper" bash -c 'cat <<'\''EOF'\'' > /usr/local/bin/wing
+#!/bin/bash
+M="\e[95m"; C="\e[96m"; G="\e[92m"; W="\e[97m"; D="\e[90m"; B="\e[1m"; N="\e[0m"
+echo ""
+echo -e " ${M}✦${N}${W}${B}SPARK TECH \vert{} SKA${N} ${D}─${N} ${C}Wings Helper Commands${N}"
+echo -e " ${D}──────────────────────────────────────────────${N}"
+echo -e " ${G}▸${N}${W}start   ${D}:${N} ${C}sudo systemctl start wings${N}"
+echo -e " ${G}▸${N}${W}stop    ${D}:${N} ${C}sudo systemctl stop wings${N}"
+echo -e " ${G}▸${N}${W}status  ${D}:${N} ${C}sudo systemctl status wings${N}"
+echo -e " ${G}▸${N}${W}restart ${D}:${N} ${C}sudo systemctl restart wings${N}"
+echo -e " ${G}▸${N}${W}logs    ${D}:${N} ${C}sudo journalctl -u wings -f${N}"
+echo ""
+EOF'
+run_step 12 $TOTAL_STEPS "Activating wing command" chmod +x /usr/local/bin/wing
+
+# Complete
+echo -e "\n ${D}${THIN}${N}"
+echo -e " ${G}${BOLD}✓ INSTALLATION FINISHED${N} ${D}│${N} ${W}SPARK TECH \vert{} SKA${N}"
+echo -e " ${C}▸${N} ${D}Start Wings :${N} ${W}sudo systemctl start wings${N}"
+echo -e " ${C}▸${N} ${D}Helper CLI  :${N} ${W}wing${N}\n"
