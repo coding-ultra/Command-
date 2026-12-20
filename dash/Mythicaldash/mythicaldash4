@@ -1,0 +1,733 @@
+#!/bin/bash
+
+# Safe cursor restore & temp cleanup on exit / Ctrl+C
+TMP_LOG="/tmp/.spark_mythical_v4_$$.log"
+cleanup() {
+    printf "\e[?25h\e[0m"
+    rm -f "$TMP_LOG"
+}
+trap 'cleanup; echo ""; exit 0' INT TERM
+trap 'cleanup' EXIT
+
+# Neon Cyber Color Palette (SPARK TECH | SKA)
+M="\e[95m"          # Neon Magenta
+C="\e[96m"          # Electric Cyan
+B="\e[94m"          # Neon Blue
+G="\e[92m"          # Neon Green
+Y="\e[93m"          # Bright Yellow
+R="\e[91m"          # Bright Red
+W="\e[97m"          # Pure White
+D="\e[90m"          # Dim Gray
+V="\e[38;5;141m"    # Neon Violet
+BOLD="\e[1m"
+N="\e[0m"
+
+# Exact 75-char Inner Box Width
+HR=$(printf '═%.0s' {1..75})
+THIN=$(printf '─%.0s' {1..71})
+LINE=$(printf '─%.0s' {1..75})
+
+# Global Variables
+DOMAIN=""
+OS_ID=""
+OS_CODENAME=""
+OS_NAME="Linux"
+OS_MODE=""
+PANEL_DIR="/var/www/mythicaldash-v3"
+CERT_DIR="/etc/certs/MythicalDash-4"
+NGINX_CONF="/etc/nginx/sites-available/MythicalDashRemastered.conf"
+DB_NAME="mythicaldash_remastered"
+DB_USER="mythicaldash_remastered"
+DB_PASS="1234"
+
+box_empty() {
+    local col="${1:-$C}"
+    printf " ${col}║${N}%75s${col}║${N}\n" ""
+}
+
+# Live System Telemetry
+get_sys_info() {
+    SYS_HOST=$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo "server")
+    SYS_RAM=$(free -h 2>/dev/null | awk '/^Mem:/ {print $3"/"$2}')
+    [[ -z "$SYS_RAM" ]] && SYS_RAM="N/A"
+}
+
+# Typing Effect
+type_text() {
+    local text="$1"
+    local delay="${2:-0.015}"
+    for ((i=0; i<${#text}; i++)); do
+        printf "%s" "${text:$i:1}"
+        sleep "$delay"
+    done
+}
+
+# Animated Module Transition
+transition_anim() {
+    local label="$1"
+    local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    printf "\e[?25l"
+    echo ""
+    for ((k=0; k<12; k++)); do
+        local idx=$((k % ${#frames[@]}))
+        printf "\r ${M}${frames[$idx]} ${C}%-50s${N}" "$label..."
+        sleep 0.045
+    done
+    printf "\r ${G}✓ ${W}${BOLD}%-50s${N}\n" "$label — Ready"
+    sleep 0.2
+    printf "\e[?25h"
+}
+
+# Live Spinner + Progress Bar Runner
+run_step() {
+    local current=$1
+    local total=$2
+    local label=$3
+    shift 3
+
+    local width=24
+    local percent=$((current * 100 / total))
+    local filled=$((width * current / total))
+    local empty=$((width - filled))
+    local fbar=""
+    local ebar=""
+    for ((i=0; i<filled; i++)); do fbar+="█"; done
+    for ((i=0; i<empty; i++)); do ebar+="░"; done
+
+    "$@" > "$TMP_LOG" 2>&1 &
+    local pid=$!
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local idx=0
+
+    printf "\e[?25l"
+    while kill -0 "$pid" 2>/dev/null; do
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-36s${N}" "$percent" "$label..."
+        idx=$(( (idx + 1) % ${#spin[@]} ))
+        sleep 0.08
+    done
+    wait "$pid"
+    local rc=$?
+    printf "\e[?25h"
+
+    if [[ $rc -eq 0 ]]; then
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-36s${N}\n" "$percent" "$label"
+        return 0
+    else
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-36s${N}\n" "$percent" "$label (Failed)"
+        echo -e "\n ${R}▸ Error Details:${N}"
+        tail -n 10 "$TMP_LOG" | sed "s/^/   /"
+        echo ""
+        return "$rc"
+    fi
+}
+
+# Simple Section Title (Used Inside Sub-Modules)
+print_section() {
+    echo -e "\n ${M}${BOLD}◈ STEP $1 ${D}─ ${W}$2${N}"
+    echo -e " ${D}${LINE}${N}"
+}
+
+# Startup Splash Animation (MYTHICAL DASH V4)
+startup_animation() {
+    clear
+    printf "\e[?25l"
+    echo ""
+    local lines=(
+        " ${C}╔${HR}╗${N}"
+        " ${C}║                                                                           ║${N}"
+        " ${C}║  ${M}${BOLD}█▄ ▄█╗ █ █╗ ▀█▀╗ █ █╗ █╗ █▀▀╗ ▄▀█╗ █╗  ${N}  ${W}${BOLD}█▀▄╗ ▄▀█╗ █▀▀╗ █ █╗${N}  ${C}${BOLD}█ █╗ █ █╗${N}  ${C}║${N}"
+        " ${C}║  ${V}${BOLD}█ ▀ █║ ▀█╔╝  █╔╝ █▀█║ █║ █╔═╝ █▀█║ █║  ${N}  ${C}${BOLD}█ █║ █▀█║ ▀▀█║ █▀█║${N}  ${M}${BOLD}█ █║ ▀▀█║${N}  ${C}║${N}"
+        " ${C}║  ${B}${BOLD}▀   ▀╝  ▀╝   ▀╝  ▀ ▀╝ ▀╝ ▀▀▀╝ ▀ ▀╝ ▀▀▀╝${N}  ${D}${BOLD}▀▀╝  ▀ ▀╝ ▀▀▀╝ ▀ ▀╝${N}  ${V}${BOLD}▀▄▀╝   ▀╝${N}  ${C}║${N}"
+        " ${C}║                                                                           ║${N}"
+        " ${C}╠${HR}╣${N}"
+        " ${C}║     ${M}✦${W}${BOLD}  DASHBOARD MANAGER  ${C}•${W}  REMASTERED V4  ${C}•${W}  BY SPARK TECH | SKA  ${M}✦${N}     ${C}║${N}"
+        " ${C}╚${HR}╝${N}"
+    )
+
+    for line in "${lines[@]}"; do
+        echo -e "$line"
+        sleep 0.05
+    done
+
+    echo ""
+    local width=42
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    for ((p=0; p<=100; p+=5)); do
+        local filled=$((width * p / 100))
+        local empty=$((width - filled))
+        local fbar=""
+        local ebar=""
+        for ((i=0; i<filled; i++)); do fbar+="█"; done
+        for ((i=0; i<empty; i++)); do ebar+="░"; done
+        local sidx=$(( (p / 5) % ${#spin[@]} ))
+        printf "\r ${M}${spin[$sidx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${W}%3d%% ${D}Loading Manager...${N}" "$p"
+        sleep 0.03
+    done
+    printf "\r ${G}✓ ${C}[${G}%s${C}] ${G}100%% ${W}SPARK TECH | SKA! ${N}\n" "$(printf '█%.0s' {1..42})"
+    sleep 0.35
+    printf "\e[?25h"
+}
+
+# Main Header Banner + Live Telemetry
+show_header() {
+    clear
+    get_sys_info
+    echo ""
+    echo -e " ${M}╔${HR}╗${N}"
+    box_empty "$M"
+    echo -e " ${M}║  ${C}${BOLD}█▄ ▄█╗ █ █╗ ▀█▀╗ █ █╗ █╗ █▀▀╗ ▄▀█╗ █╗  ${N}  ${W}${BOLD}█▀▄╗ ▄▀█╗ █▀▀╗ █ █╗${N}  ${M}${BOLD}█ █╗ █ █╗${N}  ${M}║${N}"
+    echo -e " ${M}║  ${V}${BOLD}█ ▀ █║ ▀█╔╝  █╔╝ █▀█║ █║ █╔═╝ █▀█║ █║  ${N}  ${C}${BOLD}█ █║ █▀█║ ▀▀█║ █▀█║${N}  ${V}${BOLD}█ █║ ▀▀█║${N}  ${M}║${N}"
+    echo -e " ${M}║  ${B}${BOLD}▀   ▀╝  ▀╝   ▀╝  ▀ ▀╝ ▀╝ ▀▀▀╝ ▀ ▀╝ ▀▀▀╝${N}  ${D}${BOLD}▀▀╝  ▀ ▀╝ ▀▀▀╝ ▀ ▀╝${N}  ${B}${BOLD}▀▄▀╝   ▀╝${N}  ${M}║${N}"
+    box_empty "$M"
+    echo -e " ${M}╠${HR}╣${N}"
+    printf " ${M}║${N}  ${G}● ONLINE${N}   ${D}│${N}   ${D}HOST: ${W}%-18.18s${N}   ${D}│${N}   ${D}RAM: ${C}%-20.20s${N}  ${M}║${N}\n" "$SYS_HOST" "$SYS_RAM"
+    echo -e " ${M}╚${HR}╝${N}\n"
+}
+
+# Main Menu
+show_menu() {
+    echo -e " ${C}╔${HR}╗${N}"
+    printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44s${N}${D}%24s${N}  ${C}║${N}\n" "DASHBOARD MANAGER (V4)" "[ SPARK TECH | SKA ]"
+    echo -e " ${C}╠${HR}╣${N}"
+    box_empty "$C"
+    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Install MythicalDash v4" "Ubuntu / Debian • PHP 8.3"
+    printf " ${C}║${N}  ${R}${BOLD}[2]${N}  ${R}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Uninstall MythicalDash v4" "Remove Files, DB & Nginx"
+    box_empty "$C"
+    echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
+    printf " ${C}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Exit Dashboard Manager" "Close Session"
+    echo -e " ${C}╚${HR}╝${N}\n"
+}
+
+# Sub-page Breadcrumb Header
+show_sub_header() {
+    local title="$1"
+    local border_col="${2:-$C}"
+    clear
+    echo ""
+    echo -e " ${border_col}╔${HR}╗${N}"
+    printf " ${border_col}║${N}  ${M}✦${N} ${C}${BOLD}MYTHICAL DASH V4${N}  ${D}»${N}  ${W}${BOLD}%-48s${N}  ${border_col}║${N}\n" "$title"
+    echo -e " ${border_col}╚${HR}╝${N}\n"
+}
+
+# ==========================================================
+# EMBEDDED HELPER FUNCTIONS (UBUNTU & DEBIAN AUTO-DETECT)
+# ==========================================================
+check_root() {
+    if [[ "$EUID" -ne 0 ]]; then
+        echo -e "\n ${R}✕ Please run this script as root (sudo).${N}\n"
+        return 1
+    fi
+    return 0
+}
+
+check_ubuntu_debian() {
+    if [[ -f /etc/os-release ]]; then
+        local ID="" ID_LIKE="" PRETTY_NAME="" VERSION_CODENAME="" UBUNTU_CODENAME="" DEBIAN_CODENAME=""
+        # shellcheck disable=SC1091
+        . /etc/os-release
+        OS_NAME="${PRETTY_NAME:-$ID}"
+        if [[ "$ID" == "ubuntu" ]]; then
+            OS_ID="ubuntu"
+            OS_CODENAME="${VERSION_CODENAME:-$UBUNTU_CODENAME}"
+            OS_MODE="Ubuntu (Native / PPA: ondrej/php)"
+            return 0
+        elif [[ "$ID" == "debian" ]]; then
+            OS_ID="debian"
+            OS_CODENAME="${VERSION_CODENAME:-$DEBIAN_CODENAME}"
+            OS_MODE="Debian (Sury PHP Repo)"
+            return 0
+        elif [[ "$ID_LIKE" == *"ubuntu"* ]]; then
+            OS_ID="ubuntu"
+            OS_CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+            OS_MODE="Ubuntu-based (PPA: ondrej/php)"
+            return 0
+        elif [[ "$ID_LIKE" == *"debian"* ]]; then
+            OS_ID="debian"
+            OS_CODENAME="${DEBIAN_CODENAME:-$VERSION_CODENAME}"
+            OS_MODE="Debian-based (Sury PHP Repo)"
+            return 0
+        else
+            echo -e "\n ${R}✕ Unsupported OS: ${W}${OS_NAME}${N}"
+            echo -e " ${D}  MythicalDash v4 installer only supports Ubuntu and Debian.${N}\n"
+            return 1
+        fi
+    else
+        echo -e "\n ${R}✕ Cannot detect operating system.${N}\n"
+        return 1
+    fi
+}
+
+# Resolve duplicate / conflicting Signed-By Sury PHP entries on Debian
+cleanup_conflicting_repos() {
+    if [[ "$OS_ID" != "debian" ]]; then
+        return 0
+    fi
+
+    local sury_files=()
+    local f
+    while IFS= read -r f; do
+        [[ -n "$f" ]] && sury_files+=("$f")
+    done < <(grep -rlE '^[[:space:]]*(deb[[:space:]]|URIs:).*packages\.sury\.org/php' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || true)
+
+    # Remove duplicate php.list if another Sury source file already exists
+    if [[ "${#sury_files[@]}" -gt 1 && -f /etc/apt/sources.list.d/php.list ]]; then
+        if grep -q "packages.sury.org/php" /etc/apt/sources.list.d/php.list 2>/dev/null; then
+            rm -f /etc/apt/sources.list.d/php.list
+            if ! grep -rqsE "(deb\.sury\.org-php\.gpg|/usr/share/keyrings/php\.gpg)" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+                rm -f /usr/share/keyrings/deb.sury.org-php.gpg /usr/share/keyrings/php.gpg
+            fi
+        fi
+    fi
+
+    # Restore missing keyring if referenced by an existing Sury source
+    if grep -rqs "/usr/share/keyrings/sury-php.gpg" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+        if [[ ! -s /usr/share/keyrings/sury-php.gpg ]] && command -v curl >/dev/null 2>&1; then
+            mkdir -p /usr/share/keyrings
+            local tmp_gpg="/tmp/.sury_key_$$"
+            if curl -fsSLo "$tmp_gpg" https://packages.sury.org/php/apt.gpg; then
+                if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$tmp_gpg" 2>/dev/null && command -v gpg >/dev/null 2>&1; then
+                    gpg --dearmor --yes -o /usr/share/keyrings/sury-php.gpg "$tmp_gpg"
+                    rm -f "$tmp_gpg"
+                else
+                    mv "$tmp_gpg" /usr/share/keyrings/sury-php.gpg
+                fi
+            else
+                rm -f "$tmp_gpg"
+            fi
+        fi
+    fi
+}
+
+# Step 1: Clean conflicts + apt-get update & non-interactive upgrade
+update_system_packages() {
+    cleanup_conflicting_repos
+    DEBIAN_FRONTEND=noninteractive apt-get update -y || return 1
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" || return 1
+}
+
+# Step 2: OS-specific base utilities (avoids missing software-properties-common on Debian 13)
+install_base_utilities() {
+    if [[ "$OS_ID" == "ubuntu" ]]; then
+        DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common curl ca-certificates gnupg lsb-release
+    else
+        DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates gnupg lsb-release
+    fi
+}
+
+# Check whether required PHP 8.3 packages (including Redis) have APT candidates
+php83_available() {
+    local pkg cand
+    for pkg in php8.3 php8.3-fpm php8.3-mysql php8.3-mbstring php8.3-curl php8.3-zip php8.3-redis; do
+        cand=$(apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/ {print $2}')
+        if [[ -z "$cand" || "$cand" == "(none)" ]]; then
+            return 1
+        fi
+    done
+    return 0
+}
+
+# Step 3: Auto-configure PHP 8.3 repo (Ubuntu -> ondrej PPA, Debian -> Sury)
+install_php_repo() {
+    if [[ "$OS_ID" == "ubuntu" ]]; then
+        add-apt-repository -y universe >/dev/null 2>&1 || true
+        DEBIAN_FRONTEND=noninteractive apt-get update -y >/dev/null 2>&1 || true
+    fi
+
+    if php83_available; then
+        return 0
+    fi
+
+    if [[ "$OS_ID" == "ubuntu" ]]; then
+        if ! grep -rqE '^[[:space:]]*(deb[[:space:]]|URIs:).*ppa\.launchpad(content)?\.net/ondrej/php' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+            LC_ALL=C.UTF-8 add-apt-repository -y ppa:ondrej/php || return 1
+        fi
+    else
+        cleanup_conflicting_repos
+
+        if ! grep -rqE '^[[:space:]]*(deb[[:space:]]|URIs:).*packages\.sury\.org/php' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+            local codename="$OS_CODENAME"
+            if [[ -z "$codename" ]] && command -v lsb_release >/dev/null 2>&1; then
+                codename=$(lsb_release -sc)
+            fi
+            if [[ -z "$codename" ]]; then
+                echo "Could not detect Debian codename." >&2
+                return 1
+            fi
+
+            mkdir -p /usr/share/keyrings
+            local keyring="/usr/share/keyrings/sury-php.gpg"
+            local tmp_gpg="/tmp/.sury_key_$$"
+            curl -fsSLo "$tmp_gpg" https://packages.sury.org/php/apt.gpg || { rm -f "$tmp_gpg"; return 1; }
+            if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$tmp_gpg" 2>/dev/null; then
+                gpg --dearmor --yes -o "$keyring" "$tmp_gpg" || { rm -f "$tmp_gpg"; return 1; }
+                rm -f "$tmp_gpg"
+            else
+                mv "$tmp_gpg" "$keyring"
+            fi
+            echo "deb [signed-by=${keyring}] https://packages.sury.org/php/ ${codename} main" > /etc/apt/sources.list.d/php.list
+        fi
+    fi
+
+    DEBIAN_FRONTEND=noninteractive apt-get update -y || return 1
+
+    if ! php83_available; then
+        echo "PHP 8.3 packages (including php8.3-redis) are not available in APT sources for ${OS_NAME}." >&2
+        return 1
+    fi
+}
+
+# Step 4: Install full v4 stack + enable services
+install_stack_packages() {
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        php8.3 php8.3-{common,cli,gd,mysql,mbstring,bcmath,xml,fpm,curl,zip,redis} \
+        mariadb-server nginx redis-server \
+        tar unzip zip git make dos2unix cron openssl screen || return 1
+
+    update-alternatives --set php /usr/bin/php8.3 >/dev/null 2>&1 || true
+
+    systemctl enable --now nginx >/dev/null 2>&1 || true
+    systemctl enable --now mariadb >/dev/null 2>&1 || systemctl enable --now mysql >/dev/null 2>&1 || true
+    systemctl enable --now redis-server >/dev/null 2>&1 || true
+    systemctl enable --now cron >/dev/null 2>&1 || true
+    systemctl enable --now php8.3-fpm >/dev/null 2>&1 || true
+}
+
+# Setup MariaDB Database (idempotent)
+setup_database() {
+    systemctl enable --now mariadb 2>/dev/null || systemctl enable --now mysql 2>/dev/null
+    local DB_CMD="mysql"
+    command -v mariadb >/dev/null 2>&1 && DB_CMD="mariadb"
+
+    "$DB_CMD" -e "CREATE DATABASE IF NOT EXISTS \`${DB_NAME}\`;"
+    "$DB_CMD" -e "CREATE USER IF NOT EXISTS '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASS}';"
+    "$DB_CMD" -e "ALTER USER '${DB_USER}'@'127.0.0.1' IDENTIFIED BY '${DB_PASS}';"
+    "$DB_CMD" -e "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'127.0.0.1';"
+    "$DB_CMD" -e "FLUSH PRIVILEGES;"
+}
+
+# Setup Cron Jobs (no duplicates)
+setup_cron_jobs() {
+    if [[ -f "${PANEL_DIR}/backend/storage/cron/runner.bash" ]]; then
+        chmod +x "${PANEL_DIR}/backend/storage/cron/runner.bash" 2>/dev/null || true
+    fi
+
+    local c1="* * * * * bash ${PANEL_DIR}/backend/storage/cron/runner.bash >> /dev/null 2>&1"
+    local c2="* * * * * /usr/bin/php8.3 ${PANEL_DIR}/backend/storage/cron/runner.php >> /dev/null 2>&1"
+    {
+        crontab -l 2>/dev/null | grep -v "${PANEL_DIR}/backend/storage/cron/runner" || true
+        echo "$c1"
+        echo "$c2"
+    } | crontab -
+}
+
+# Setup Nginx Reverse Proxy (Frontend dist + Backend port 6000)
+setup_nginx() {
+    local nginx_ver major minor
+    local ssl_line="    listen 443 ssl http2;"
+    local http2_line=""
+
+    nginx_ver=$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9]*\.[0-9]*\).*/\1/p')
+    major=${nginx_ver%%.*}
+    minor=${nginx_ver#*.}
+    if [[ -n "$major" && -n "$minor" ]] && { (( major > 1 )) || { (( major == 1 )) && (( minor >= 25 )); }; }; then
+        ssl_line="    listen 443 ssl;"
+        http2_line="    http2 on;"
+    fi
+
+    cat > "$NGINX_CONF" <<EOF
+server {
+    listen 80;
+    server_name $DOMAIN;
+    return 301 https://\$server_name\$request_uri;
+}
+
+server {
+$ssl_line
+$http2_line
+    server_name $DOMAIN;
+
+    root ${PANEL_DIR}/frontend/dist;
+    index index.html;
+
+    client_max_body_size 100m;
+    client_body_timeout 120s;
+
+    ssl_certificate ${CERT_DIR}/fullchain.pem;
+    ssl_certificate_key ${CERT_DIR}/privkey.pem;
+    ssl_session_cache shared:SSL:10m;
+    ssl_protocols TLSv1.2 TLSv1.3;
+
+    location / {
+        try_files \$uri \$uri/ /index.html;
+    }
+
+    location /api {
+        proxy_pass http://127.0.0.1:6000;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location /i/ {
+        proxy_pass http://127.0.0.1:6000;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location /attachments {
+        alias ${PANEL_DIR}/backend/public/attachments;
+    }
+}
+
+server {
+    listen 127.0.0.1:6000;
+    server_name localhost;
+
+    root ${PANEL_DIR}/backend/public;
+    index index.php;
+
+    client_max_body_size 100m;
+
+    location / {
+        try_files \$uri \$uri/ /index.php?\$query_string;
+    }
+
+    location ~ \.php\$ {
+        fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+        fastcgi_index index.php;
+        include fastcgi_params;
+        fastcgi_param PHP_VALUE "upload_max_filesize = 100M \n post_max_size=100M";
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+    }
+}
+EOF
+
+    rm -f /etc/nginx/sites-enabled/default
+    ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/MythicalDashRemastered.conf
+    nginx -t
+    systemctl enable --now php8.3-fpm >/dev/null 2>&1 || true
+    systemctl enable nginx >/dev/null 2>&1 || true
+    systemctl restart nginx
+}
+
+# ==========================================================
+# OPTION [1]: INSTALL MYTHICALDASH V4 (REMASTERED • PHP 8.3)
+# ==========================================================
+install_mythicaldash_v4() {
+    show_sub_header "INSTALL MYTHICALDASH V4 (PHP 8.3)" "$G"
+
+    check_root || return 1
+    check_ubuntu_debian || return 1
+
+    echo -e " ${C}▸${N} ${D}Installer :${N} ${W}${BOLD}MythicalDash Remastered (V4) Auto Setup${N}"
+    echo -e " ${C}▸${N} ${D}Detected  :${N} ${C}${OS_NAME}${N} ${D}│ Mode:${N} ${G}${OS_MODE}${N}"
+
+    # First Priority: Domain Input & Confirmation Loop
+    while true; do
+        echo -e "\n ${M}${BOLD}◈ DOMAIN SETUP${N}"
+        echo -e " ${D}${LINE}${N}"
+        echo -e " ${D}  Example: panel.example.com or dash.yourdomain.com${N}"
+        echo -ne " ${C}▸ ${W}Enter MythicalDash V4 Domain : ${C}"
+        read -r DOMAIN
+        printf "${N}"
+
+        if [[ -z "$DOMAIN" ]]; then
+            echo -e " ${R}✕ Domain cannot be empty! Try again.${N}"
+            continue
+        fi
+
+        DOMAIN=$(echo "$DOMAIN" | sed -E 's|^https?://||' | sed 's|/$||' | sed 's|^www\.||' | tr '[:upper:]' '[:lower:]')
+
+        echo -e " ${G}✓ ${D}Target Domain ${C}▸ ${W}${BOLD}${DOMAIN}${N}"
+        echo -ne " ${Y}▸ ${W}Is this domain correct? ${D}(y/n)${W}: ${G}"
+        read -r CONF_DOM
+        printf "${N}"
+
+        if [[ "$CONF_DOM" == "y" || "$CONF_DOM" == "Y" ]]; then
+            break
+        fi
+    done
+
+    # Pre-Install Summary
+    echo -e "\n ${V}${BOLD}◈ INSTALLATION SUMMARY${N}"
+    echo -e " ${D}${LINE}${N}"
+    echo -e " ${C}▸${N} ${D}OS Mode  :${N} ${G}${OS_MODE}${N}"
+    echo -e " ${C}▸${N} ${D}Stack    :${N} ${W}PHP 8.3 (+Redis), MariaDB, Nginx, Redis, Composer, Make${N}"
+    echo -e " ${C}▸${N} ${D}Domain   :${N} ${C}https://${DOMAIN}${N}"
+    echo -e " ${C}▸${N} ${D}Path     :${N} ${W}${PANEL_DIR}${N}"
+    echo -e " ${C}▸${N} ${D}SSL Cert :${N} ${W}Self-Signed (${CERT_DIR}/)${N}"
+    echo -e " ${C}▸${N} ${D}Database :${N} ${W}${DB_NAME} (User: ${DB_USER} / Pass: ${DB_PASS})${N}"
+    echo -e " ${D}${LINE}${N}"
+
+    echo -ne " ${Y}▸ ${W}Continue with installation? ${D}(y/n)${W}: ${G}"
+    read -r START_CONF
+    printf "${N}"
+    if [[ "$START_CONF" != "y" && "$START_CONF" != "Y" ]]; then
+        echo -e "\n ${D}○ Installation cancelled.${N}"
+        return 0
+    fi
+
+    local TOTAL_STEPS=13
+
+    # Step 1: OS Dependencies & PHP 8.3 (Merged os.sh)
+    print_section "01" "SYSTEM PACKAGES & PHP 8.3"
+    run_step 1  $TOTAL_STEPS "Updating system packages" update_system_packages || return 1
+    run_step 2  $TOTAL_STEPS "Installing base utilities" install_base_utilities || return 1
+    run_step 3  $TOTAL_STEPS "Configuring PHP 8.3 repository" install_php_repo || return 1
+    run_step 4  $TOTAL_STEPS "Installing PHP 8.3 + Stack" install_stack_packages || return 1
+    run_step 5  $TOTAL_STEPS "Installing Composer" bash -c 'curl -sS https://getcomposer.org/installer | php8.3 -- --install-dir=/usr/local/bin --filename=composer' || return 1
+
+    # Step 2: Download & Install Panel
+    print_section "02" "DOWNLOADING MYTHICALDASH (LATEST)"
+    run_step 6  $TOTAL_STEPS "Creating panel directory" mkdir -p "$PANEL_DIR" || return 1
+    run_step 7  $TOTAL_STEPS "Downloading MythicalDash.zip" curl -fsSL -o "${PANEL_DIR}/MythicalDash.zip" https://github.com/MythicalLTD/MythicalDash/releases/latest/download/MythicalDash.zip || return 1
+    run_step 8  $TOTAL_STEPS "Extracting files & permissions" bash -c "unzip -o '${PANEL_DIR}/MythicalDash.zip' -d '${PANEL_DIR}' && chown -R www-data:www-data '${PANEL_DIR}'/*" || return 1
+    run_step 9  $TOTAL_STEPS "Installing Backend Composer deps" bash -c "cd '${PANEL_DIR}/backend' && COMPOSER_ALLOW_SUPERUSER=1 php8.3 /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction" || return 1
+
+    # Step 3: Database, SSL & Cron
+    print_section "03" "DATABASE, SSL & CRON SETUP"
+    run_step 10 $TOTAL_STEPS "Creating MariaDB database" setup_database || return 1
+    run_step 11 $TOTAL_STEPS "Generating 4096-bit SSL cert" bash -c "mkdir -p '${CERT_DIR}' && openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 -subj '/C=NA/ST=NA/L=NA/O=NA/CN=${DOMAIN}' -keyout '${CERT_DIR}/privkey.pem' -out '${CERT_DIR}/fullchain.pem'" || return 1
+    run_step 12 $TOTAL_STEPS "Configuring cron runners" setup_cron_jobs || return 1
+
+    # Step 4: Production Build & Interactive CLI Setup
+    print_section "04" "PRODUCTION BUILD & INTERACTIVE SETUP"
+    echo -e " ${Y}▸${N} ${D}DB Host:${N} ${W}127.0.0.1${N}  ${D}│ DB:${N} ${W}${DB_NAME}${N}  ${D}│ User:${N} ${W}${DB_USER}${N}  ${D}│ Pass:${N} ${W}${DB_PASS}${N}"
+    echo -e " ${D}${LINE}${N}\n"
+
+    cd "$PANEL_DIR" || return 1
+
+    echo -e " ${C}▸${N} ${W}Running production build (make set-prod)...${N}"
+    make set-prod || { echo -e "\n ${R}✕ make set-prod failed.${N}"; return 1; }
+
+    echo -e "\n ${C}▸${N} ${W}Running MythicalDash setup...${N}"
+    php8.3 mythicaldash setup
+
+    echo -e "\n ${C}▸${N} ${W}Running database migrations...${N}"
+    php8.3 mythicaldash migrate
+
+    echo -e "\n ${C}▸${N} ${W}Configuring Pterodactyl connection...${N}"
+    php8.3 mythicaldash pterodactyl configure
+
+    # Step 5: Nginx Reverse Proxy & Admin Creation
+    print_section "05" "NGINX PROXY & ADMIN ACCOUNT"
+    run_step 13 $TOTAL_STEPS "Configuring & starting Nginx" setup_nginx || return 1
+
+    cd "$PANEL_DIR" || return 1
+    chown -R www-data:www-data "${PANEL_DIR}"/* 2>/dev/null || true
+
+    echo -e "\n ${C}▸${N} ${W}Creating Admin account (makeAdmin)...${N}\n"
+    php8.3 mythicaldash makeAdmin
+
+    chown -R www-data:www-data "${PANEL_DIR}"/* 2>/dev/null || true
+
+    # Completion Card
+    local PHP_VER
+    PHP_VER=$(php8.3 -v 2>/dev/null | head -n 1 | awk '{print $2}')
+    echo ""
+    echo -e " ${G}╔${HR}╗${N}"
+    printf " ${G}║${N}  ${G}${BOLD}✓  %-45s${N}${M}${BOLD}%23s${N}  ${G}║${N}\n" "MYTHICALDASH V4 SETUP COMPLETE" "SPARK TECH | SKA"
+    echo -e " ${G}╠${HR}╣${N}"
+    box_empty "$G"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${W}${BOLD}%-54.54s${N}  ${G}║${N}\n" "Panel URL" "https://${DOMAIN}"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${W}%-54.54s${N}  ${G}║${N}\n" "Database" "${DB_NAME} (User: ${DB_USER} / Pass: ${DB_PASS})"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "Install Path" "${PANEL_DIR}/"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "SSL Certs" "${CERT_DIR}/"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "Nginx Config" "${NGINX_CONF}"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${G}%-54.54s${N}  ${G}║${N}\n" "Stack Info" "PHP ${PHP_VER:-8.3} (+Redis) + Nginx + MariaDB"
+    box_empty "$G"
+    echo -e " ${G}╠${HR}╣${N}"
+    printf " ${G}║${N}  ${Y}▸${N} ${D}%-69s${N}  ${G}║${N}\n" "Note: Point your DNS A-record to this VPS IP (Self-signed SSL active)."
+    echo -e " ${G}╚${HR}╝${N}"
+}
+
+# ==========================================================
+# OPTION [2]: UNINSTALL MYTHICALDASH V4 (FULL CLEANUP)
+# ==========================================================
+uninstall_mythicaldash_v4() {
+    show_sub_header "UNINSTALL MYTHICALDASH V4" "$R"
+
+    check_root || return 1
+
+    echo -e " ${R}${BOLD}◈ WARNING — PERMANENT REMOVAL${N}"
+    echo -e " ${D}${LINE}${N}"
+    echo -e " ${W}▸ Drops MariaDB database '${DB_NAME}' and user '${DB_USER}'${N}"
+    echo -e " ${W}▸ Deletes ${PANEL_DIR} and SSL certs (${CERT_DIR})${N}"
+    echo -e " ${W}▸ Removes MythicalDashRemastered Nginx config and cron jobs${N}\n"
+
+    echo -ne " ${R}▸ ${W}Are you absolutely sure? ${D}(y/N)${W}: ${R}"
+    read -r confirm
+    printf "${N}"
+
+    if [[ "$confirm" != "y" && "$confirm" != "Y" ]]; then
+        echo -e "\n ${D}○ Uninstall cancelled.${N}"
+        return 0
+    fi
+
+    echo ""
+    run_step 1 5 "Removing panel files" rm -rf "$PANEL_DIR"
+    run_step 2 5 "Cleaning Nginx & SSL files" rm -rf /etc/nginx/sites-enabled/MythicalDashRemastered.conf "$NGINX_CONF" "$CERT_DIR"
+    run_step 3 5 "Removing background cron jobs" bash -c "{ crontab -l 2>/dev/null | grep -v '${PANEL_DIR}/backend/storage/cron/runner' || true; } | crontab -"
+    run_step 4 5 "Dropping database & user" bash -c "DB_CMD=mysql; command -v mariadb >/dev/null 2>&1 && DB_CMD=mariadb; \$DB_CMD -e \"DROP DATABASE IF EXISTS \\\`${DB_NAME}\\\`; DROP USER IF EXISTS '${DB_USER}'@'127.0.0.1'; FLUSH PRIVILEGES;\" 2>/dev/null || true"
+    run_step 5 5 "Restarting Nginx service" bash -c 'systemctl restart nginx 2>/dev/null || true'
+
+    echo -e "\n ${D}${LINE}${N}"
+    echo -e " ${G}${BOLD}✓ UNINSTALL COMPLETE${N} ${D}│${N} ${W}Server cleaned by ${M}${BOLD}SPARK TECH | SKA${N}"
+}
+
+# Exit Animation (Same Style as Wings & V3 Panel)
+exit_animation() {
+    clear
+    printf "\e[?25l"
+    echo ""
+    echo -e " ${M}╔${HR}╗${N}"
+    echo -e " ${M}║                               ${W}${BOLD}✦  GOODBYE  ✦${N}                               ${M}║${N}"
+    echo -e " ${M}╠${HR}╣${N}"
+    echo -e " ${M}║          ${C}Thank you for using ${W}${BOLD}MYTHICAL DASH V4 ${M}•${W} SPARK TECH | SKA${N}          ${M}║${N}"
+    echo -e " ${M}╚${HR}╝${N}\n"
+    printf " ${D}▸ "
+    type_text "Shutting down Dashboard Manager safely..." 0.018
+    printf " ${G}[OK]${N}\n\n"
+    sleep 0.25
+    printf "\e[?25h"
+}
+
+# Launch Startup Intro
+startup_animation
+
+# Main Interactive Loop
+while true; do
+    show_header
+    show_menu
+
+    echo -e " ${C}╔═[${M}${BOLD}MYTHICAL DASH V4${N}${C}]═[${D}SELECT 0-2${C}]${N}"
+    echo -ne " ${C}╚═${M}❯ ${W}"
+    read -r option
+    printf "${N}"
+
+    case $option in
+        1)
+            transition_anim "Opening MythicalDash v4 Installer"
+            install_mythicaldash_v4
+            echo ""
+            read -rp " Press Enter to continue..."
+            ;;
+        2)
+            transition_anim "Opening MythicalDash v4 Uninstaller"
+            uninstall_mythicaldash_v4
+            echo ""
+            read -rp " Press Enter to continue..."
+            ;;
+        0|q|Q|exit)
+            exit_animation
+            exit 0
+            ;;
+        *)
+            echo -e "\n ${R}✕ Invalid selection! Please choose 0-2.${N}"
+            sleep 0.9
+            ;;
+    esac
+done
