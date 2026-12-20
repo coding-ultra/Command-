@@ -1,6 +1,6 @@
 <div align="center">
 
-# ✦ SPARK TECH | SKA — Control Panel v3.0 ✦
+# ✦ SPARK TECH | SKA  ✦
 
 **All-in-One Automated Pterodactyl Wings, SSL, Database & Debug Manager**
 
