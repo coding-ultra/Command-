@@ -30,7 +30,9 @@ LINE=$(printf '─%.0s' {1..75})
 # Global Variables
 DOMAIN=""
 OS_ID=""
+OS_CODENAME=""
 OS_NAME="Linux"
+OS_MODE=""
 DB_NAME="mythicaldash"
 DB_USER="mythicaldash"
 DB_PASS="1234"
@@ -185,7 +187,7 @@ show_menu() {
     printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44s${N}${D}%24s${N}  ${C}║${N}\n" "DASHBOARD MANAGER" "[ SPARK TECH | SKA ]"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Install MythicalDash v3" "Full Auto Setup (PHP 8.3)"
+    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Install MythicalDash v3" "Ubuntu / Debian • PHP 8.3"
     printf " ${C}║${N}  ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Update MythicalDash v3" "Pull Latest + Migrate"
     printf " ${C}║${N}  ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Uninstall MythicalDash" "Remove Files, DB & Nginx"
     box_empty "$C"
@@ -206,7 +208,7 @@ show_sub_header() {
 }
 
 # ==========================================================
-# EMBEDDED HELPER FUNCTIONS FOR MYTHICALDASH V3 INSTALLER
+# EMBEDDED HELPER FUNCTIONS (UBUNTU & DEBIAN AUTO-DETECT)
 # ==========================================================
 check_root() {
     if [[ "$EUID" -ne 0 ]]; then
@@ -218,53 +220,156 @@ check_root() {
 
 check_ubuntu_debian() {
     if [[ -f /etc/os-release ]]; then
+        local ID="" ID_LIKE="" PRETTY_NAME="" VERSION_CODENAME="" UBUNTU_CODENAME="" DEBIAN_CODENAME=""
         # shellcheck disable=SC1091
         . /etc/os-release
-        OS_ID="$ID"
         OS_NAME="${PRETTY_NAME:-$ID}"
-        if [[ "$ID" != "ubuntu" && "$ID" != "debian" ]]; then
+        if [[ "$ID" == "ubuntu" ]]; then
+            OS_ID="ubuntu"
+            OS_CODENAME="${VERSION_CODENAME:-$UBUNTU_CODENAME}"
+            OS_MODE="Ubuntu (Native / PPA: ondrej/php)"
+            return 0
+        elif [[ "$ID" == "debian" ]]; then
+            OS_ID="debian"
+            OS_CODENAME="${VERSION_CODENAME:-$DEBIAN_CODENAME}"
+            OS_MODE="Debian (Sury PHP Repo)"
+            return 0
+        elif [[ "$ID_LIKE" == *"ubuntu"* ]]; then
+            OS_ID="ubuntu"
+            OS_CODENAME="${UBUNTU_CODENAME:-$VERSION_CODENAME}"
+            OS_MODE="Ubuntu-based (PPA: ondrej/php)"
+            return 0
+        elif [[ "$ID_LIKE" == *"debian"* ]]; then
+            OS_ID="debian"
+            OS_CODENAME="${DEBIAN_CODENAME:-$VERSION_CODENAME}"
+            OS_MODE="Debian-based (Sury PHP Repo)"
+            return 0
+        else
             echo -e "\n ${R}✕ Unsupported OS: ${W}${OS_NAME}${N}"
             echo -e " ${D}  MythicalDash installer only supports Ubuntu and Debian.${N}\n"
             return 1
         fi
-        return 0
     else
         echo -e "\n ${R}✕ Cannot detect operating system.${N}\n"
         return 1
     fi
 }
 
-# Base utilities (skips software-properties-common on Debian)
-install_base_utilities() {
-    if [[ "$OS_ID" == "ubuntu" ]]; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common curl ca-certificates gnupg
-    else
-        DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates gnupg
+# Remove duplicate/conflicting Sury PHP source files on Debian before apt update
+cleanup_conflicting_repos() {
+    if [[ "$OS_ID" != "debian" ]]; then
+        return 0
+    fi
+
+    local sury_files=()
+    local f
+    while IFS= read -r f; do
+        [[ -n "$f" ]] && sury_files+=("$f")
+    done < <(grep -rlE '^[[:space:]]*(deb[[:space:]]|URIs:).*packages\.sury\.org/php' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null || true)
+
+    # If more than one active source defines packages.sury.org/php, drop our php.list to resolve Signed-By conflicts
+    if [[ "${#sury_files[@]}" -gt 1 && -f /etc/apt/sources.list.d/php.list ]]; then
+        if grep -q "packages.sury.org/php" /etc/apt/sources.list.d/php.list 2>/dev/null; then
+            rm -f /etc/apt/sources.list.d/php.list
+            if ! grep -rqs "deb.sury.org-php.gpg" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+                rm -f /usr/share/keyrings/deb.sury.org-php.gpg
+            fi
+        fi
+    fi
+
+    # If an existing Sury entry points to sury-php.gpg but the file is missing/empty, restore it
+    if grep -rqs "/usr/share/keyrings/sury-php.gpg" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+        if [[ ! -s /usr/share/keyrings/sury-php.gpg ]] && command -v curl >/dev/null 2>&1; then
+            mkdir -p /usr/share/keyrings
+            local tmp_gpg="/tmp/.sury_key_$$"
+            if curl -fsSLo "$tmp_gpg" https://packages.sury.org/php/apt.gpg; then
+                if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$tmp_gpg" 2>/dev/null && command -v gpg >/dev/null 2>&1; then
+                    gpg --dearmor --yes -o /usr/share/keyrings/sury-php.gpg "$tmp_gpg"
+                    rm -f "$tmp_gpg"
+                else
+                    mv "$tmp_gpg" /usr/share/keyrings/sury-php.gpg
+                fi
+            else
+                rm -f "$tmp_gpg"
+            fi
+        fi
     fi
 }
 
-# PHP 8.3 repository (Ubuntu PPA / Debian Sury)
-install_php_repo() {
+# Step 1: Clean conflicts + apt-get update & safe non-interactive upgrade
+update_system_packages() {
+    cleanup_conflicting_repos
+    DEBIAN_FRONTEND=noninteractive apt-get update -y || return 1
+    DEBIAN_FRONTEND=noninteractive apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" || return 1
+}
+
+# Step 2: OS-specific base utilities
+install_base_utilities() {
     if [[ "$OS_ID" == "ubuntu" ]]; then
-        LC_ALL=C.UTF-8 add-apt-repository -y ppa:ondrej/php
-        add-apt-repository -y universe || true
+        DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common curl ca-certificates gnupg lsb-release
     else
-        local codename=""
-        if [[ -f /etc/os-release ]]; then
-            codename=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")
-        fi
-        if [[ -z "$codename" ]] && command -v lsb_release >/dev/null 2>&1; then
-            codename=$(lsb_release -sc)
-        fi
-        if [[ -z "$codename" ]]; then
-            echo "Could not detect Debian codename." >&2
+        DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates gnupg lsb-release
+    fi
+}
+
+# Check if all needed PHP 8.3 packages have valid APT candidates
+php83_available() {
+    local pkg cand
+    for pkg in php8.3 php8.3-fpm php8.3-mysql php8.3-mbstring php8.3-curl php8.3-zip; do
+        cand=$(apt-cache policy "$pkg" 2>/dev/null | awk '/Candidate:/ {print $2}')
+        if [[ -z "$cand" || "$cand" == "(none)" ]]; then
             return 1
         fi
-        mkdir -p /usr/share/keyrings
-        curl -fsSLo /usr/share/keyrings/deb.sury.org-php.gpg https://packages.sury.org/php/apt.gpg
-        echo "deb [signed-by=/usr/share/keyrings/deb.sury.org-php.gpg] https://packages.sury.org/php/ ${codename} main" > /etc/apt/sources.list.d/php.list
+    done
+    return 0
+}
+
+# Step 3: Auto-configure PHP 8.3 repository (Ubuntu PPA / Debian Sury without conflicts)
+install_php_repo() {
+    # Reuse native or pre-configured repo if PHP 8.3 is already installable
+    if php83_available; then
+        return 0
     fi
-    apt-get update -y
+
+    if [[ "$OS_ID" == "ubuntu" ]]; then
+        if ! grep -rqE '^[[:space:]]*(deb[[:space:]]|URIs:).*ppa\.launchpad(content)?\.net/ondrej/php' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+            LC_ALL=C.UTF-8 add-apt-repository -y ppa:ondrej/php || return 1
+        fi
+        add-apt-repository -y universe >/dev/null 2>&1 || true
+    else
+        cleanup_conflicting_repos
+
+        # Add Sury repo only if no active Sury PHP source exists (reuses sury-php.gpg naming)
+        if ! grep -rqE '^[[:space:]]*(deb[[:space:]]|URIs:).*packages\.sury\.org/php' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+            local codename="$OS_CODENAME"
+            if [[ -z "$codename" ]] && command -v lsb_release >/dev/null 2>&1; then
+                codename=$(lsb_release -sc)
+            fi
+            if [[ -z "$codename" ]]; then
+                echo "Could not detect Debian codename." >&2
+                return 1
+            fi
+
+            mkdir -p /usr/share/keyrings
+            local keyring="/usr/share/keyrings/sury-php.gpg"
+            local tmp_gpg="/tmp/.sury_key_$$"
+            curl -fsSLo "$tmp_gpg" https://packages.sury.org/php/apt.gpg || { rm -f "$tmp_gpg"; return 1; }
+            if grep -q "BEGIN PGP PUBLIC KEY BLOCK" "$tmp_gpg" 2>/dev/null; then
+                gpg --dearmor --yes -o "$keyring" "$tmp_gpg" || { rm -f "$tmp_gpg"; return 1; }
+                rm -f "$tmp_gpg"
+            else
+                mv "$tmp_gpg" "$keyring"
+            fi
+            echo "deb [signed-by=${keyring}] https://packages.sury.org/php/ ${codename} main" > /etc/apt/sources.list.d/php.list
+        fi
+    fi
+
+    DEBIAN_FRONTEND=noninteractive apt-get update -y || return 1
+
+    if ! php83_available; then
+        echo "PHP 8.3 packages are not available in configured APT sources for ${OS_NAME}." >&2
+        return 1
+    fi
 }
 
 setup_database() {
@@ -357,11 +462,11 @@ setup_cron_jobs() {
     DEBIAN_FRONTEND=noninteractive apt-get install -y cron
     systemctl enable --now cron
     local cron_cmd="* * * * * /usr/bin/php8.3 /var/www/mythicaldash/crons/server.php >> /dev/null 2>&1"
-    ((crontab -l 2>/dev/null || true) | grep -v "mythicaldash/crons/server.php" || true; echo "$cron_cmd") | crontab -
+    { crontab -l 2>/dev/null | grep -v "mythicaldash/crons/server.php" || true; echo "$cron_cmd"; } | crontab -
 }
 
 # ==========================================================
-# OPTION [1]: INSTALL MYTHICALDASH V3 (PHP 8.3)
+# OPTION [1]: INSTALL MYTHICALDASH V3 (UBUNTU / DEBIAN • PHP 8.3)
 # ==========================================================
 install_mythicaldash() {
     show_sub_header "INSTALL MYTHICALDASH v3.2.3 (PHP 8.3)" "$G"
@@ -370,7 +475,7 @@ install_mythicaldash() {
     check_ubuntu_debian || return 1
 
     echo -e " ${C}▸${N} ${D}Installer :${N} ${W}${BOLD}MythicalDash v3.2.3 Auto Setup${N}"
-    echo -e " ${C}▸${N} ${D}Detected  :${N} ${C}${OS_NAME}${N} ${D}│ Credit:${N} ${M}${BOLD}SPARK TECH | SKA${N}"
+    echo -e " ${C}▸${N} ${D}Detected  :${N} ${C}${OS_NAME}${N} ${D}│ Mode:${N} ${G}${OS_MODE}${N}"
 
     # Domain Input & Confirmation Loop
     while true; do
@@ -401,6 +506,7 @@ install_mythicaldash() {
     # Pre-Install Summary
     echo -e "\n ${V}${BOLD}◈ INSTALLATION SUMMARY${N}"
     echo -e " ${D}${LINE}${N}"
+    echo -e " ${C}▸${N} ${D}OS Mode  :${N} ${G}${OS_MODE}${N}"
     echo -e " ${C}▸${N} ${D}Stack    :${N} ${W}PHP 8.3, MariaDB, Nginx, Redis, Composer${N}"
     echo -e " ${C}▸${N} ${D}Domain   :${N} ${C}https://${DOMAIN}${N}"
     echo -e " ${C}▸${N} ${D}SSL Cert :${N} ${W}Self-Signed (/etc/certs/MythicalDash/)${N}"
@@ -419,7 +525,7 @@ install_mythicaldash() {
 
     # Step 1: System & PHP 8.3
     print_section "01" "SYSTEM PACKAGES & PHP 8.3"
-    run_step 1  $TOTAL_STEPS "Updating system packages" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get update -y && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y' || return 1
+    run_step 1  $TOTAL_STEPS "Updating system packages" update_system_packages || return 1
     run_step 2  $TOTAL_STEPS "Installing base utilities" install_base_utilities || return 1
     run_step 3  $TOTAL_STEPS "Configuring PHP 8.3 repository" install_php_repo || return 1
     run_step 4  $TOTAL_STEPS "Installing PHP 8.3 + Stack" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y php8.3 php8.3-{common,cli,gd,mysql,mbstring,bcmath,xml,fpm,curl,zip} mariadb-server nginx tar unzip zip git redis-server dos2unix && (update-alternatives --set php /usr/bin/php8.3 >/dev/null 2>&1 || true)' || return 1
@@ -541,7 +647,7 @@ uninstall_mythicaldash() {
     echo ""
     run_step 1 5 "Dropping database & user" bash -c "DB_CMD=mysql; command -v mariadb >/dev/null 2>&1 && DB_CMD=mariadb; \$DB_CMD -e \"DROP DATABASE IF EXISTS ${DB_NAME}; DROP USER IF EXISTS '${DB_USER}'@'127.0.0.1'; FLUSH PRIVILEGES;\" 2>/dev/null || true"
     run_step 2 5 "Removing /var/www/mythicaldash" rm -rf /var/www/mythicaldash
-    run_step 3 5 "Removing background cron job" bash -c '((crontab -l 2>/dev/null || true) | grep -v "mythicaldash/crons/server.php" || true) | crontab -'
+    run_step 3 5 "Removing background cron job" bash -c '{ crontab -l 2>/dev/null | grep -v "mythicaldash/crons/server.php" || true; } | crontab -'
     run_step 4 5 "Cleaning Nginx & SSL files" rm -rf /etc/nginx/sites-available/MythicalDash.conf /etc/nginx/sites-enabled/MythicalDash.conf /etc/certs/MythicalDash
     run_step 5 5 "Restarting Nginx service" bash -c 'systemctl restart nginx 2>/dev/null || true'
 
