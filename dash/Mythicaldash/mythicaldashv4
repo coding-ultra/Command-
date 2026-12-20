@@ -190,7 +190,7 @@ show_menu() {
     printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44s${N}${D}%24s${N}  ${C}║${N}\n" "DASHBOARD MANAGER (V4)" "[ SPARK TECH | SKA ]"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Install MythicalDash v4" "Ubuntu / Debian • PHP 8.3"
+    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Install MythicalDash v4" "Ubuntu/Debian | PHP 8.3"
     printf " ${C}║${N}  ${R}${BOLD}[2]${N}  ${R}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Uninstall MythicalDash v4" "Remove Files, DB & Nginx"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
@@ -406,7 +406,7 @@ setup_database() {
     "$DB_CMD" -e "FLUSH PRIVILEGES;" || return 1
 }
 
-# Interactive DB Drop (Prompts for MariaDB root password & shows real errors)
+# Interactive DB Drop (Checks existence + Drops all host rows + Verifies deletion)
 drop_db_interactive() {
     local DB_CMD=""
     if command -v mariadb >/dev/null 2>&1; then
@@ -420,13 +420,31 @@ drop_db_interactive() {
 
     systemctl start mariadb 2>/dev/null || systemctl start mysql 2>/dev/null || true
 
-    local DROP_SQL="DROP DATABASE IF EXISTS \`${DB_NAME}\`; DROP USER IF EXISTS '${DB_USER}'@'127.0.0.1'; DROP USER IF EXISTS '${DB_USER}'@'localhost'; DROP USER IF EXISTS '${DB_USER}'@'%'; FLUSH PRIVILEGES;"
     local ROOT_PASS=""
     local retry_db=""
+    local target_db="$DB_NAME"
+    local target_user="$DB_USER"
+    local db_check=""
+    local user_hosts=""
+    local user_check=""
+    local orphan_hosts=""
+    local del_orphan=""
+    local CUSTOM_DB=""
+    local CUSTOM_USER=""
 
+    db_exec() {
+        local sql="$1"
+        if [[ -n "$ROOT_PASS" ]]; then
+            MYSQL_PWD="$ROOT_PASS" "$DB_CMD" -u root -N -e "$sql"
+        else
+            "$DB_CMD" -u root -N -e "$sql"
+        fi
+    }
+
+    # Verify MariaDB root connection first
     while true; do
-        echo -e "\n ${C}▸ ${W}Enter MariaDB/MySQL root password to delete DB '${DB_NAME}'${N}"
-        echo -ne " ${D}  (Hidden input • Enter = no password • 'skip' = skip DB): ${N}"
+        echo -e "\n ${C}▸ ${W}Enter MariaDB/MySQL root password to check & delete DB${N}"
+        echo -ne " ${D}  (Hidden input | Enter = no password | 'skip' = skip DB): ${N}"
         read -rs ROOT_PASS
         echo ""
 
@@ -435,19 +453,11 @@ drop_db_interactive() {
             return 0
         fi
 
-        if [[ -n "$ROOT_PASS" ]]; then
-            if MYSQL_PWD="$ROOT_PASS" "$DB_CMD" -u root -e "$DROP_SQL" 2>"$TMP_LOG"; then
-                echo -e " ${G}✓ Database '${DB_NAME}' & user '${DB_USER}' deleted!${N}"
-                return 0
-            fi
-        else
-            if "$DB_CMD" -u root -e "$DROP_SQL" 2>"$TMP_LOG"; then
-                echo -e " ${G}✓ Database '${DB_NAME}' & user '${DB_USER}' deleted!${N}"
-                return 0
-            fi
+        if db_exec "SELECT 1;" >/dev/null 2>"$TMP_LOG"; then
+            break
         fi
 
-        echo -e " ${R}✕ Failed to delete database!${N}"
+        echo -e " ${R}✕ Wrong password or connection failed!${N}"
         tail -n 3 "$TMP_LOG" | sed "s/^/   /"
         echo -ne " ${Y}▸ ${W}Try password again? ${D}(y/N)${W}: ${C}"
         read -r retry_db
@@ -456,6 +466,88 @@ drop_db_interactive() {
             return 1
         fi
     done
+
+    # Exact database existence check before dropping
+    db_check=$(db_exec "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${target_db}';" 2>/dev/null)
+
+    if [[ -z "$db_check" ]]; then
+        echo -e "\n ${Y}○ Database '${target_db}' not found on this server!${N}"
+
+        # Clean leftover user row if DB is already absent
+        orphan_hosts=$(db_exec "SELECT Host FROM mysql.user WHERE User = '${target_user}';" 2>/dev/null)
+        if [[ -n "$orphan_hosts" ]]; then
+            echo -e " ${Y}▸ Leftover user '${target_user}' still exists on:${N}"
+            echo "$orphan_hosts" | sed "s/^/   - /"
+            echo -ne " ${Y}▸ ${W}Delete leftover user '${target_user}'? ${D}(y/N)${W}: ${C}"
+            read -r del_orphan
+            printf "${N}"
+            if [[ "$del_orphan" == "y" || "$del_orphan" == "Y" ]]; then
+                while IFS= read -r uhost; do
+                    [[ -n "$uhost" ]] && db_exec "DROP USER '${target_user}'@'${uhost}';" >/dev/null 2>&1 || true
+                done <<< "$orphan_hosts"
+                db_exec "FLUSH PRIVILEGES;" >/dev/null 2>&1 || true
+                user_check=$(db_exec "SELECT Host FROM mysql.user WHERE User = '${target_user}';" 2>/dev/null)
+                if [[ -z "$user_check" ]]; then
+                    echo -e " ${G}✓ Verified: Leftover user '${target_user}' deleted!${N}"
+                else
+                    echo -e " ${R}✕ Error: User '${target_user}' still present on: ${user_check}${N}"
+                fi
+            fi
+        fi
+
+        echo -e "\n ${D}  Databases currently on this VPS:${N}"
+        db_exec "SHOW DATABASES;" 2>/dev/null | grep -vE '^(information_schema|performance_schema|mysql|sys)$' | sed "s/^/   - /"
+        echo -ne "\n ${C}▸ ${W}Enter exact DB name to delete (Enter = skip): ${C}"
+        read -r CUSTOM_DB
+        printf "${N}"
+        if [[ -z "$CUSTOM_DB" ]]; then
+            return 0
+        fi
+        if [[ ! "$CUSTOM_DB" =~ ^[a-zA-Z0-9_-]+$ ]]; then
+            echo -e " ${R}✕ Invalid database name format.${N}"
+            return 1
+        fi
+        target_db="$CUSTOM_DB"
+
+        echo -ne " ${C}▸ ${W}Enter exact DB username ${D}[default: ${CUSTOM_DB}]${W}: ${C}"
+        read -r CUSTOM_USER
+        printf "${N}"
+        target_user="${CUSTOM_USER:-$CUSTOM_DB}"
+        if [[ ! "$target_user" =~ ^[a-zA-Z0-9_.-]+$ ]]; then
+            echo -e " ${R}✕ Invalid username format.${N}"
+            return 1
+        fi
+    fi
+
+    # Drop database strictly (no silent IF EXISTS masking)
+    if ! db_exec "DROP DATABASE \`${target_db}\`;" >/dev/null 2>"$TMP_LOG"; then
+        echo -e " ${R}✕ Failed to drop database '${target_db}'!${N}"
+        tail -n 3 "$TMP_LOG" | sed "s/^/   /"
+        return 1
+    fi
+
+    # Drop every matching user@host row dynamically
+    user_hosts=$(db_exec "SELECT Host FROM mysql.user WHERE User = '${target_user}';" 2>/dev/null)
+    if [[ -n "$user_hosts" ]]; then
+        while IFS= read -r uhost; do
+            [[ -n "$uhost" ]] && db_exec "DROP USER '${target_user}'@'${uhost}';" >/dev/null 2>&1 || true
+        done <<< "$user_hosts"
+    fi
+    db_exec "FLUSH PRIVILEGES;" >/dev/null 2>&1 || true
+
+    # Post-delete verification (ONLY print success when truly gone)
+    db_check=$(db_exec "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${target_db}';" 2>/dev/null)
+    user_check=$(db_exec "SELECT Host FROM mysql.user WHERE User = '${target_user}';" 2>/dev/null)
+    if [[ -z "$db_check" && -z "$user_check" ]]; then
+        echo -e " ${G}✓ Verified: Database '${target_db}' & user '${target_user}' deleted!${N}"
+        return 0
+    elif [[ -z "$db_check" && -n "$user_check" ]]; then
+        echo -e " ${Y}⚠ Database '${target_db}' deleted, but user '${target_user}' still exists on: ${user_check}${N}"
+        return 1
+    else
+        echo -e " ${R}✕ Error: Database '${target_db}' is still present!${N}"
+        return 1
+    fi
 }
 
 # Setup Cron Jobs (no duplicates)
@@ -482,7 +574,7 @@ setup_nginx() {
     nginx_ver=$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9]*\.[0-9]*\).*/\1/p')
     major=${nginx_ver%%.*}
     minor=${nginx_ver#*.}
-    if [[ -n "$major" && -n "$minor" ]] && { (( major > 1 )) || { (( major == 1 )) && (( minor >= 25 )); }; }; then
+    if [[ -n "$major" && -n "$minor" ]] && { (( 10#$major > 1 )) || { (( 10#$major == 1 )) && (( 10#$minor >= 25 )); }; }; then
         ssl_line="    listen 443 ssl;"
         http2_line="    http2 on;"
     fi
@@ -567,7 +659,7 @@ EOF
 }
 
 # ==========================================================
-# OPTION [1]: INSTALL MYTHICALDASH V4 (REMASTERED • PHP 8.3)
+# OPTION [1]: INSTALL MYTHICALDASH V4 (REMASTERED | PHP 8.3)
 # ==========================================================
 install_mythicaldash_v4() {
     show_sub_header "INSTALL MYTHICALDASH V4 (PHP 8.3)" "$G"
@@ -637,7 +729,7 @@ install_mythicaldash_v4() {
     print_section "02" "DOWNLOADING MYTHICALDASH (LATEST)"
     run_step 6  $TOTAL_STEPS "Creating panel directory" mkdir -p "$PANEL_DIR" || return 1
     run_step 7  $TOTAL_STEPS "Downloading MythicalDash.zip" curl -fsSL -o "${PANEL_DIR}/MythicalDash.zip" https://github.com/MythicalLTD/MythicalDash/releases/latest/download/MythicalDash.zip || return 1
-    run_step 8  $TOTAL_STEPS "Extracting files & permissions" bash -c "unzip -o '${PANEL_DIR}/MythicalDash.zip' -d '${PANEL_DIR}' && chown -R www-data:www-data '${PANEL_DIR}'/*" || return 1
+    run_step 8  $TOTAL_STEPS "Extracting files & permissions" bash -c "unzip -o '${PANEL_DIR}/MythicalDash.zip' -d '${PANEL_DIR}' && chown -R www-data:www-data '${PANEL_DIR}'" || return 1
     run_step 9  $TOTAL_STEPS "Installing Backend Composer deps" bash -c "cd '${PANEL_DIR}/backend' && COMPOSER_ALLOW_SUPERUSER=1 php8.3 /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction" || return 1
 
     # Step 3: Database, SSL & Cron
@@ -679,12 +771,12 @@ install_mythicaldash_v4() {
     run_step 13 $TOTAL_STEPS "Configuring & starting Nginx" setup_nginx || return 1
 
     cd "$PANEL_DIR" || return 1
-    chown -R www-data:www-data "${PANEL_DIR}"/* 2>/dev/null || true
+    chown -R www-data:www-data "$PANEL_DIR" 2>/dev/null || true
 
     echo -e "\n ${C}▸${N} ${W}Creating Admin account (makeAdmin)...${N}\n"
     php8.3 mythicaldash makeAdmin
 
-    chown -R www-data:www-data "${PANEL_DIR}"/* 2>/dev/null || true
+    chown -R www-data:www-data "$PANEL_DIR" 2>/dev/null || true
 
     # Completion Card
     local PHP_VER
@@ -702,12 +794,12 @@ install_mythicaldash_v4() {
     printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${G}%-54.54s${N}  ${G}║${N}\n" "Stack Info" "PHP ${PHP_VER:-8.3} (+Redis) + Nginx + MariaDB"
     box_empty "$G"
     echo -e " ${G}╠${HR}╣${N}"
-    printf " ${G}║${N}  ${Y}▸${N} ${D}%-69s${N}  ${G}║${N}\n" "Note: Point your DNS A-record to this VPS IP (Self-signed SSL active)."
+    printf " ${G}║${N}  ${Y}▸${N} ${D}%-69.69s${N}  ${G}║${N}\n" "Note: Point DNS A-record to this VPS IP (Self-signed SSL is active)."
     echo -e " ${G}╚${HR}╝${N}"
 }
 
 # ==========================================================
-# OPTION [2]: UNINSTALL MYTHICALDASH V4 (INTERACTIVE DB DROP)
+# OPTION [2]: UNINSTALL MYTHICALDASH V4 (VERIFIED INTERACTIVE DB DROP)
 # ==========================================================
 uninstall_mythicaldash_v4() {
     show_sub_header "UNINSTALL MYTHICALDASH V4" "$R"
