@@ -25,7 +25,7 @@ N="\e[0m"
 
 # Exact 65-char Inner Box Width
 HR=$(printf '═%.0s' {1..65})
-THIN=$(printf '─%.0s' {1..61})
+THIN=$(printf '─%.0s' {1..65})
 
 box_empty() {
     local col="${1:-$C}"
@@ -161,7 +161,7 @@ fi
 # 3. Wings Install
 # ------------------------
 print_section "03" "INSTALLING PTERODACTYL WINGS"
-run_step 4 $TOTAL_STEPS "Creating /etc/pterodactyl" bash -c 'systemctl stop wings 2>/dev/null || true; mkdir -p /etc/pterodactyl'
+run_step 4 $TOTAL_STEPS "Creating /etc/pterodactyl" bash -c 'systemctl stop wings 2>/dev/null || true; mkdir -p /etc/pterodactyl /var/lib/pterodactyl/volumes'
 run_step 5 $TOTAL_STEPS "Downloading Wings ($ARCH)" curl -fsSL -o /usr/local/bin/wings "https://github.com/pterodactyl/wings/releases/latest/download/wings_linux_${ARCH}"
 run_step 6 $TOTAL_STEPS "Setting binary permissions" chmod u+x /usr/local/bin/wings
 
@@ -223,137 +223,130 @@ EOF'
 run_step 12 $TOTAL_STEPS "Activating wing command" chmod +x /usr/local/bin/wing
 
 # ------------------------
-# 7. Built-in Wings Node Configuration
+# 7. Direct Node Configuration (4 Inputs + Confirm & Edit Loop)
 # ------------------------
 set +e
 print_section "07" "WINGS NODE CONFIGURATION"
 
-configure_wings_interactive() {
-    while true; do
-        echo ""
-        echo -e " ${V}╔${HR}╗${N}"
-        printf " ${V}║${N}  ${M}◈${N}  ${W}${BOLD}%-36s${N}${D}%22s${N}  ${V}║${N}\n" "CONFIGURE WINGS NODE" "[ /etc/pterodactyl ]"
-        echo -e " ${V}╠${HR}╣${N}"
-        box_empty "$V"
-        printf " ${V}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Auto-Deploy Command" "Paste from Panel"
-        printf " ${V}║${N}  ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Manual Setup" "URL + Token + Node ID"
-        printf " ${V}║${N}  ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Paste config.yml" "Direct YAML Config"
-        box_empty "$V"
-        echo -e " ${V}║  ${D}${THIN}${V}  ║${N}"
-        printf " ${V}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-30s${N}${D}%24s${N}  ${V}║${N}\n" "Skip Configuration" "Configure Later"
-        echo -e " ${V}╚${HR}╝${N}\n"
+echo ""
+echo -ne " ${C}▸ ${W}[1] Enter Node UUID  : ${C}"
+read -r NODE_UUID
+printf "${N}"
 
-        echo -e " ${V}╔═[${C}${BOLD}NODE CONFIG${N}${V}]═[${D}SELECT 0-3${V}]${N}"
-        echo -ne " ${V}╚═${M}❯ ${W}"
-        read -r copt
+echo -ne " ${C}▸ ${W}[2] Enter Token ID   : ${C}"
+read -r TOKEN_ID
+printf "${N}"
+
+echo -ne " ${C}▸ ${W}[3] Enter Token      : ${C}"
+read -r NODE_TOKEN
+printf "${N}"
+
+echo -ne " ${C}▸ ${W}[4] Enter Panel URL  : ${C}"
+read -r PANEL_URL
+printf "${N}"
+
+# Confirmation & Selective Fix Loop
+while true; do
+    # Strip accidental surrounding quotes from Panel URL
+    PANEL_URL="${PANEL_URL%\'}"
+    PANEL_URL="${PANEL_URL#\'}"
+    PANEL_URL="${PANEL_URL%\"}"
+    PANEL_URL="${PANEL_URL#\"}"
+
+    echo ""
+    echo -e " ${V}${BOLD}◈ REVIEW YOUR CONFIGURATION${N}"
+    echo -e " ${D}${THIN}${N}"
+    echo -e "  ${C}[1]${N} ${D}Node UUID :${N} ${W}${BOLD}${NODE_UUID:-<empty>}${N}"
+    echo -e "  ${C}[2]${N} ${D}Token ID  :${N} ${W}${BOLD}${TOKEN_ID:-<empty>}${N}"
+    echo -e "  ${C}[3]${N} ${D}Token     :${N} ${W}${BOLD}${NODE_TOKEN:-<empty>}${N}"
+    echo -e "  ${C}[4]${N} ${D}Panel URL :${N} ${W}${BOLD}${PANEL_URL:-<empty>}${N}"
+    echo -e " ${D}${THIN}${N}"
+    echo -ne " ${Y}▸ ${W}Is everything correct? ${D}(y/n)${W}: ${G}"
+    read -r CONFIRM
+    printf "${N}"
+
+    if [[ "$CONFIRM" == "y" || "$CONFIRM" == "Y" ]]; then
+        if [[ -z "$NODE_UUID" || -z "$TOKEN_ID" || -z "$NODE_TOKEN" || -z "$PANEL_URL" ]]; then
+            echo -e " ${R}✕ One or more fields are empty! Please fix them first.${N}"
+            continue
+        fi
+        break
+    elif [[ "$CONFIRM" == "n" || "$CONFIRM" == "N" ]]; then
+        echo -ne " ${M}▸ ${W}Which number is wrong? ${D}(1-4)${W}: ${C}"
+        read -r FIX_NUM
         printf "${N}"
 
-        case $copt in
+        case "$FIX_NUM" in
             1)
-                echo -e "\n ${C}▸${N} ${W}Paste the Auto-Deploy command from Pterodactyl Panel:${N}"
-                echo -e " ${D}  Example: cd /etc/pterodactyl && sudo wings configure --panel-url ... --token ... --node 1${N}"
-                echo -ne " ${M}❯ ${C}"
-                read -r DEPLOY_CMD
+                echo -ne " ${C}▸ ${W}Enter correct Node UUID  : ${C}"
+                read -r NODE_UUID
                 printf "${N}"
-
-                if [[ -z "$DEPLOY_CMD" ]]; then
-                    echo -e " ${R}✕ Empty command. Try again.${N}"
-                    continue
-                fi
-
-                echo -e "\n ${C}▸ Running node configuration...${N}"
-                if bash -c "$DEPLOY_CMD"; then
-                    echo -e " ${G}✓ Wings configured successfully!${N}"
-                    systemctl restart wings 2>/dev/null || systemctl start wings 2>/dev/null
-                    return 0
-                else
-                    echo -ne "\n ${Y}▸ Failed? If this is an SSL error, retry with --allow-insecure? (y/N): ${C}"
-                    read -r retry_ssl
-                    printf "${N}"
-                    if [[ "$retry_ssl" == "y" || "$retry_ssl" == "Y" ]]; then
-                        if bash -c "$DEPLOY_CMD --allow-insecure"; then
-                            echo -e " ${G}✓ Wings configured with --allow-insecure!${N}"
-                            systemctl restart wings 2>/dev/null || systemctl start wings 2>/dev/null
-                            return 0
-                        fi
-                    fi
-                    echo -e " ${R}✕ Configuration failed. You can retry or choose another method.${N}"
-                fi
                 ;;
             2)
-                echo ""
-                echo -ne " ${C}▸ ${W}Panel URL ${D}(e.g. https://panel.example.com)${W}: ${C}"
-                read -r PANEL_URL
+                echo -ne " ${C}▸ ${W}Enter correct Token ID   : ${C}"
+                read -r TOKEN_ID
                 printf "${N}"
-                echo -ne " ${C}▸ ${W}Node Token: ${C}"
-                read -r NODE_TOKEN
-                printf "${N}"
-                echo -ne " ${C}▸ ${W}Node ID ${D}(e.g. 1)${W}: ${C}"
-                read -r NODE_ID
-                printf "${N}"
-                echo -ne " ${C}▸ ${W}Allow Insecure SSL? ${D}(y/N)${W}: ${C}"
-                read -r ALLOW_INS
-                printf "${N}"
-
-                if [[ -z "$PANEL_URL" || -z "$NODE_TOKEN" || -z "$NODE_ID" ]]; then
-                    echo -e " ${R}✕ Panel URL, Token, and Node ID are all required.${N}"
-                    continue
-                fi
-
-                local extra_flag=""
-                [[ "$ALLOW_INS" == "y" || "$ALLOW_INS" == "Y" ]] && extra_flag="--allow-insecure"
-
-                echo -e "\n ${C}▸ Running wings configure...${N}"
-                if (cd /etc/pterodactyl && /usr/local/bin/wings configure --panel-url "$PANEL_URL" --token "$NODE_TOKEN" --node "$NODE_ID" $extra_flag); then
-                    echo -e " ${G}✓ Wings configured successfully!${N}"
-                    systemctl restart wings 2>/dev/null || systemctl start wings 2>/dev/null
-                    return 0
-                else
-                    echo -e " ${R}✕ wings configure failed. Check URL, Token, Node ID, or SSL settings.${N}"
-                fi
                 ;;
             3)
-                echo -e "\n ${C}▸${N} ${W}Paste your full ${C}config.yml${W} below.${N}"
-                echo -e " ${Y}▸${N} ${D}When finished, type ${W}${BOLD}END${N}${D} on a new line and press Enter:${N}\n"
-                : > /etc/pterodactyl/config.yml
-                while IFS= read -r yaml_line; do
-                    [[ "$yaml_line" == "END" ]] && break
-                    printf "%s\n" "$yaml_line" >> /etc/pterodactyl/config.yml
-                done
-
-                if [[ -s /etc/pterodactyl/config.yml ]]; then
-                    echo -e "\n ${G}✓ Saved /etc/pterodactyl/config.yml${N}"
-                    systemctl restart wings 2>/dev/null || systemctl start wings 2>/dev/null
-                    return 0
-                else
-                    echo -e "\n ${R}✕ config.yml was empty. Try again.${N}"
-                fi
+                echo -ne " ${C}▸ ${W}Enter correct Token      : ${C}"
+                read -r NODE_TOKEN
+                printf "${N}"
                 ;;
-            0)
-                echo -e "\n ${D}○ Configuration skipped. You can configure /etc/pterodactyl/config.yml anytime.${N}"
-                return 0
+            4)
+                echo -ne " ${C}▸ ${W}Enter correct Panel URL  : ${C}"
+                read -r PANEL_URL
+                printf "${N}"
                 ;;
             *)
-                echo -e "\n ${R}✕ Invalid option! Select 0-3.${N}"
+                echo -e " ${R}✕ Invalid number! Enter 1, 2, 3, or 4.${N}"
                 ;;
         esac
-    done
-}
+    else
+        echo -e " ${R}✕ Please enter 'y' for Yes or 'n' for No.${N}"
+    fi
+done
 
-configure_wings_interactive
+# Write /etc/pterodactyl/config.yml
+echo ""
+cat <<EOF > /etc/pterodactyl/config.yml
+debug: false
+uuid: ${NODE_UUID}
+token_id: ${TOKEN_ID}
+token: ${NODE_TOKEN}
+api:
+  host: 0.0.0.0
+  port: 8080
+  ssl:
+    enabled: true
+    cert: /etc/certs/wing/fullchain.pem
+    key: /etc/certs/wing/privkey.pem
+  upload_limit: 100
+system:
+  data: /var/lib/pterodactyl/volumes
+  sftp:
+    bind_port: 2022
+allowed_mounts: []
+remote: '${PANEL_URL}'
+EOF
+
+echo -e " ${G}✓ ${W}Saved ${C}/etc/pterodactyl/config.yml${N}"
+
+# Start / Restart Wings Service
+systemctl restart wings > /dev/null 2>&1 || systemctl start wings > /dev/null 2>&1 || true
+sleep 1
+FINAL_STATE=$(systemctl is-active wings 2>/dev/null || echo "inactive")
 
 # ------------------------
 # Complete Summary Card
 # ------------------------
-FINAL_STATE=$(systemctl is-active wings 2>/dev/null || echo "inactive")
 echo ""
 echo -e " ${G}╔${HR}╗${N}"
 printf " ${G}║${N}  ${G}${BOLD}✓  %-38s${N}${M}${BOLD}%20s${N}  ${G}║${N}\n" "WINGS SETUP COMPLETE" "SPARK TECH | SKA"
 echo -e " ${G}╠${HR}╣${N}"
 box_empty "$G"
 printf " ${G}║${N}  ${C}▸${N} ${D}Wings Status :${N} ${W}${BOLD}%-44s${N}  ${G}║${N}\n" "$FINAL_STATE"
-printf " ${G}║${N}  ${C}▸${N} ${D}Start Wings  :${N} ${W}%-44s${N}  ${G}║${N}\n" "sudo systemctl start wings"
-printf " ${G}║${N}  ${C}▸${N} ${D}Helper Menu  :${N} ${W}%-44s${N}  ${G}║${N}\n" "wing"
+printf " ${G}║${N}  ${C}▸${N} ${D}Config File  :${N} ${C}%-44s${N}  ${G}║${N}\n" "/etc/pterodactyl/config.yml"
 printf " ${G}║${N}  ${C}▸${N} ${D}SSL Certs    :${N} ${C}%-44s${N}  ${G}║${N}\n" "/etc/certs/wing/"
+printf " ${G}║${N}  ${C}▸${N} ${D}Helper Menu  :${N} ${W}%-44s${N}  ${G}║${N}\n" "wing"
 box_empty "$G"
 echo -e " ${G}╚${HR}╝${N}\n"
