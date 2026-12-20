@@ -73,5 +73,5 @@ dash/Mythicaldash/
 
 ## Credits
 
-- **Manager & Scripts:** [SPARK TECH | SKA (`coding-ultra/Command-`)]
+- **Manager & Scripts:** [SPARK TECH | SKA ]
 - **Upstream Panel:** [MythicalLTD/MythicalDash](https://github.com/MythicalLTD/MythicalDash) ([Releases](https://github.com/MythicalLTD/MythicalDash/releases))
