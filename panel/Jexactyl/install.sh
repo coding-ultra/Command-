@@ -18,6 +18,7 @@ if [[ "$EUID" -ne 0 ]]; then
     exit 1
 fi
 
+# Neon Cyber Color Palette (SPARK TECH | SKA)
 M="\e[95m"
 C="\e[96m"
 B="\e[94m"
@@ -30,8 +31,7 @@ V="\e[38;5;141m"
 BOLD="\e[1m"
 N="\e[0m"
 
-# 68-char inner width so the 62-char block banner fits with zero wrap on mobile/SSH
-BOX_W=68
+BOX_W=75
 HR=$(printf '═%.0s' $(seq 1 "$BOX_W"))
 LINE=$(printf '─%.0s' $(seq 1 "$BOX_W"))
 
@@ -54,21 +54,16 @@ ascii_clean() {
     printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
 }
 
-box_line_raw() {
-    local col="$1"
-    local vis_len="$2"
-    local content="$3"
-    local pad=$((BOX_W - 1 - vis_len))
-    ((pad < 0)) && pad=0
-    printf " ${col}║${N} %b%*s${col}║${N}\n" "$content" "$pad" ""
-}
-
 box_row() {
     local col="$1"
     local content="$2"
-    local plain
+    local plain len pad
     plain=$(printf '%b' "$content" | sed -E 's/\x1B\[[0-9;]*[mK]//g')
-    box_line_raw "$col" "${#plain}" "$content"
+    len=$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m)
+    len=${len// /}
+    pad=$((BOX_W - 1 - len))
+    ((pad < 0)) && pad=0
+    printf " ${col}║${N} %b%*s${col}║${N}\n" "$content" "$pad" ""
 }
 
 box_empty() {
@@ -105,7 +100,7 @@ run_step() {
     local label=$3
     shift 3
 
-    local width=22
+    local width=24
     local percent=$((current * 100 / total))
     local filled=$((width * current / total))
     local empty=$((width - filled))
@@ -120,7 +115,7 @@ run_step() {
 
     printf "\e[?25l"
     while kill -0 "$pid" 2>/dev/null; do
-        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-32s${N}" "$percent" "$label..."
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-36s${N}" "$percent" "$label..."
         idx=$(( (idx + 1) % ${#spin[@]} ))
         sleep 0.08
     done
@@ -129,10 +124,10 @@ run_step() {
     printf "\e[?25h"
 
     if [[ $rc -eq 0 ]]; then
-        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-32s${N}\n" "$percent" "$label"
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-36s${N}\n" "$percent" "$label"
         return 0
     else
-        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-32s${N}\n" "$percent" "$label (Failed)"
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-36s${N}\n" "$percent" "$label (Failed)"
         echo -e "\n ${R}▸ Error Details:${N}"
         tail -n 10 "$TMP_LOG" | sed "s/^/   /"
         echo ""
@@ -145,6 +140,7 @@ print_section() {
     echo -e " ${D}${LINE}${N}"
 }
 
+# Exact 75-char inner box width: 4 left + 66 art + 5 right = 75
 show_header() {
     clear
     local now_hm
@@ -152,15 +148,15 @@ show_header() {
     echo ""
     echo -e " ${M}╔${HR}╗${N}"
     box_empty "$M"
-    box_line_raw "$M" 62 " ${C}${BOLD}██╗███████╗██╗  ██╗ █████╗  ██████╗████████╗██╗   ██╗██╗${N}"
-    box_line_raw "$M" 62 " ${V}${BOLD}██║██╔════╝╚██╗██╔╝██╔══██╗██╔════╝╚══██╔══╝╚██╗ ██╔╝██║${N}"
-    box_line_raw "$M" 62 " ${B}${BOLD}██║█████╗   ╚███╔╝ ███████║██║        ██║    ╚████╔╝ ██║${N}"
-    box_line_raw "$M" 62 " ${C}██╗${B}██║${V}██╔══╝   ██╔██╗ ██╔══██║██║        ██║     ╚██╔╝  ██║${N}"
-    box_line_raw "$M" 62 " ${V}╚█████╔╝███████╗██╔╝ ██╗██║  ██║╚██████╗   ██║      ██║   ███████╗${N}"
-    box_line_raw "$M" 62 " ${D} ╚════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝   ╚═╝      ╚═╝   ╚══════╝${N}"
+    echo -e " ${M}║${N}    ${C}${BOLD}     ██╗███████╗██╗  ██╗ █████╗  ██████╗████████╗██╗   ██╗██╗     ${N}     ${M}║${N}"
+    echo -e " ${M}║${N}    ${C}${BOLD}     ██║██╔════╝╚██╗██╔╝██╔══██╗██╔════╝╚══██╔══╝╚██╗ ██╔╝██║     ${N}     ${M}║${N}"
+    echo -e " ${M}║${N}    ${V}${BOLD}     ██║█████╗   ╚███╔╝ ███████║██║        ██║    ╚████╔╝ ██║     ${N}     ${M}║${N}"
+    echo -e " ${M}║${N}    ${V}${BOLD}██   ██║██╔══╝   ██╔██╗ ██╔══██║██║        ██║     ╚██╔╝  ██║     ${N}     ${M}║${N}"
+    echo -e " ${M}║${N}    ${B}${BOLD}╚█████╔╝███████╗██╔╝ ██╗██║  ██║╚██████╗   ██║      ██║   ███████╗${N}     ${M}║${N}"
+    echo -e " ${M}║${N}    ${D}${BOLD} ╚════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝   ╚═╝      ╚═╝   ╚══════╝${N}     ${M}║${N}"
     box_empty "$M"
     echo -e " ${M}╠${HR}╣${N}"
-    box_row "$M" " ${G}● ONLINE${N} ${D}│${N} ${W}${BOLD}JEXACTYL v11.0${N} ${D}│${N} ${Y}${BOLD}SPARK TECH | SKA${N} ${D}│${N} ${C}${now_hm}${N}"
+    printf " ${M}║${N}     ${G}● ONLINE${N}   ${D}│${N}   ${W}${BOLD}JEXACTYL v11.0${N}   ${D}│${N}   ${Y}${BOLD}SPARK TECH | SKA${N}   ${D}│${N}   ${C}%-5.5s${N}      ${M}║${N}\n" "$now_hm"
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
@@ -308,6 +304,7 @@ EOF
     nginx -t && systemctl restart nginx
 }
 
+# --- BOOT SEQUENCE ---
 show_header
 echo -e "  ${C}BOOT PROTOCOLS${N}"
 printf "  ${D}├─ KERNEL :${N} "; type_write "Initializing core deployment modules..."
@@ -318,6 +315,7 @@ echo -e "${D}${LINE}${N}"
 detect_os || exit 1
 echo -e "  ${G}✓ Detected OS:${N} ${W}${OS_ID} ${OS_VER}${N}"
 
+# --- CONFIG INPUT ---
 while true; do
     echo -e "\n  ${Y}CONFIGURATION REQUIRED${N}"
     echo -ne "  ${W}Enter Target Domain${N} ${D}(panel.example.com):${N} "
@@ -345,13 +343,14 @@ DB_PASS=$(openssl rand -base64 16 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16)
 [[ -z "$DB_PASS" ]] && DB_PASS="Jx_$(date +%s)"
 
 echo -e "\n ${M}╔${HR}╗${N}"
-box_row "$M" " ${C}DEPLOYMENT MANIFEST${N} ${D}│${N} ${Y}SPARK TECH | SKA${N}"
+box_row "$M" "  ${C}DEPLOYMENT MANIFEST${N}  ${D}│${N}  ${Y}SPARK TECH | SKA${N}"
 echo -e " ${M}╠${HR}╣${N}"
-box_row "$M" " ${D}DOMAIN   :${N} ${W}${DOMAIN}${N}"
-box_row "$M" " ${D}USER     :${N} ${W}${USERNAME}${N}"
-box_row "$M" " ${D}DB NAME  :${N} ${W}${DB_NAME} / ${DB_USER}${N}"
+box_row "$M" "  ${D}DOMAIN   :${N} ${W}${DOMAIN}${N}"
+box_row "$M" "  ${D}USER     :${N} ${W}${USERNAME}${N}"
+box_row "$M" "  ${D}DB NAME  :${N} ${W}${DB_NAME} / ${DB_USER}${N}"
 echo -e " ${M}╚${HR}╝${N}"
 
+# --- EXECUTION ---
 print_section "01" "PACKAGES, PHP 8.1, MARIADB, REDIS & NGINX"
 run_step 1 4 "Installing OS stack & Composer" install_stack || exit 1
 
@@ -437,8 +436,8 @@ chmod 600 "$CRED_FILE"
 
 echo ""
 echo -e " ${G}╔${HR}╗${N}"
-box_row "$G" " ${G}${BOLD}✔ SYSTEM DEPLOYED SUCCESSFULLY${N} ${D}│${N} ${Y}${BOLD}SPARK TECH | SKA${N}"
+box_row "$G" "  ${G}${BOLD}✔ SYSTEM DEPLOYED SUCCESSFULLY${N}  ${D}│${N}  ${Y}${BOLD}SPARK TECH | SKA${N}"
 echo -e " ${G}╠${HR}╣${N}"
-box_row "$G" " ${D}Panel URL   :${N} ${C}https://${DOMAIN}${N}"
-box_row "$G" " ${D}Credentials :${N} ${W}${CRED_FILE}${N}"
+box_row "$G" "  ${D}Panel URL   :${N} ${C}https://${DOMAIN}${N}"
+box_row "$G" "  ${D}Credentials :${N} ${W}${CRED_FILE}${N}"
 echo -e " ${G}╚${HR}╝${N}"
