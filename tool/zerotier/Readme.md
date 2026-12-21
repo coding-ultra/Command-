@@ -11,7 +11,7 @@ Automated CLI installer and manager for **ZeroTier (`zerotier-one`)** on **Ubunt
 ## Command
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/zerotier/zerotier.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/zerotier/zerotier.sh)
 ```
 
 ---
