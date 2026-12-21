@@ -48,6 +48,11 @@ box_empty() {
     printf " ${col}║${N}%75s${col}║${N}\n" ""
 }
 
+# Strip non-ASCII chars so printf column widths never break box borders
+ascii_clean() {
+    printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
+}
+
 # Dependency Check (curl)
 check_deps() {
     if ! command -v curl >/dev/null 2>&1; then
@@ -67,19 +72,18 @@ check_deps() {
 
 # Quick Header Info (Cached)
 init_header_info() {
-    HEADER_HOST=$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo "server")
+    HEADER_HOST=$(ascii_clean "$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo 'server')")
     if [[ -f /etc/os-release ]]; then
         # shellcheck disable=SC1091
         . /etc/os-release
-        HEADER_OS="${NAME:-Linux} ${VERSION_ID:-}"
-        HEADER_OS=$(printf '%s' "$HEADER_OS" | sed 's/GNU\/Linux //g' | xargs)
+        HEADER_OS=$(ascii_clean "$(printf '%s' "${NAME:-Linux} ${VERSION_ID:-}" | sed 's/GNU\/Linux //g' | xargs)")
     else
         HEADER_OS="Linux"
     fi
     HEADER_IP=$(curl -4 -fsS --max-time 2 https://api.ipify.org 2>/dev/null || \
                 curl -6 -fsS --max-time 2 https://api6.ipify.org 2>/dev/null || \
                 hostname -I 2>/dev/null | awk '{print $1}')
-    [[ -z "$HEADER_IP" ]] && HEADER_IP="Offline"
+    HEADER_IP=$(ascii_clean "${HEADER_IP:-Offline}")
 }
 
 # Pure Bash/Grep JSON String Extractor (No jq required)
@@ -97,6 +101,49 @@ type_text() {
         printf "%s" "${text:$i:1}"
         sleep "$delay"
     done
+}
+
+# Live Spinner + Progress Bar Runner
+run_step() {
+    local current=$1
+    local total=$2
+    local label=$3
+    shift 3
+
+    local width=24
+    local percent=$((current * 100 / total))
+    local filled=$((width * current / total))
+    local empty=$((width - filled))
+    local fbar=""
+    local ebar=""
+    for ((i=0; i<filled; i++)); do fbar+="█"; done
+    for ((i=0; i<empty; i++)); do ebar+="░"; done
+
+    "$@" > "$TMP_LOG" 2>&1 &
+    local pid=$!
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local idx=0
+
+    printf "\e[?25l"
+    while kill -0 "$pid" 2>/dev/null; do
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-36s${N}" "$percent" "$label..."
+        idx=$(( (idx + 1) % ${#spin[@]} ))
+        sleep 0.08
+    done
+    wait "$pid"
+    local rc=$?
+    printf "\e[?25h"
+
+    if [[ $rc -eq 0 ]]; then
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-36s${N}\n" "$percent" "$label"
+        return 0
+    else
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-36s${N}\n" "$percent" "$label (Failed)"
+        echo -e "\n ${R}▸ Error Details:${N}"
+        tail -n 6 "$TMP_LOG" | sed "s/^/   /"
+        echo ""
+        return "$rc"
+    fi
 }
 
 # Startup Splash Animation (TOOL HUB)
@@ -140,11 +187,11 @@ startup_animation() {
     printf "\e[?25h"
 }
 
-# Main Header Banner + Live Telemetry
+# Main Header Banner + Live Telemetry (Exact 75-char inner width)
 show_header() {
     clear
     local ram_used
-    ram_used=$(free -h 2>/dev/null | awk '/^Mem:/ {print $3 "/" $2}')
+    ram_used=$(ascii_clean "$(free -h 2>/dev/null | awk '/^Mem:/ {print $3 "/" $2}')")
     [[ -z "$ram_used" ]] && ram_used="N/A"
 
     echo ""
@@ -155,34 +202,35 @@ show_header() {
     echo -e " ${M}║                   ${B}${BOLD} ▀╝  ▀▀▀╝ ▀▀▀╝ ▀▀▀╝${N}   ${D}${BOLD}▀ ▀╝ ▀▀▀╝ ▀▀▀╝${N}                    ${M}║${N}"
     box_empty "$M"
     echo -e " ${M}╠${HR}╣${N}"
-    printf " ${M}║${N}  ${G}●${N} ${D}OS: ${W}%-17.17s${N} ${D}│${N} ${D}IP: ${C}%-16.16s${N} ${D}│${N} ${D}RAM: ${Y}%-15.15s${N}  ${M}║${N}\n" "$HEADER_OS" "$HEADER_IP" "$ram_used"
+    printf " ${M}║${N}  ${G}●${N} ${D}OS: ${W}%-18.18s${N} ${D}│${N} ${D}IP: ${C}%-16.16s${N} ${D}│${N} ${D}RAM: ${Y}%-16.16s${N}  ${M}║${N}\n" "$HEADER_OS" "$HEADER_IP" "$ram_used"
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
-# Main Hub Menu (9 Tools)
+# Main Hub Menu (Exact 75-char inner width)
 show_menu() {
     echo -e " ${C}╔${HR}╗${N}"
-    printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44s${N}${D}%24s${N}  ${C}║${N}\n" "SPARK TECH | SKA — MAIN TOOL HUB" "[ 9 TOOLS READY ]"
+    printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44.44s${N}${D}%24.24s${N}  ${C}║${N}\n" "SPARK TECH | SKA - MAIN TOOL HUB" "[ 9 TOOLS READY ]"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "RDP Hub (noVNC & Only-RDP)" "XFCE + xRDP + VNC Suite"
-    printf " ${C}║${N}  ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Cloudflare Tunnel Manager" "Systemd & Screen (HTTP2)"
-    printf " ${C}║${N}  ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Ultimate Firewall Suite" "UFW / IPTables / Fail2ban"
-    printf " ${C}║${N}  ${M}${BOLD}[4]${N}  ${M}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "SSH Root Access Manager" "Root Auth / Pass / Lockdown"
-    printf " ${C}║${N}  ${C}${BOLD}[5]${N}  ${C}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Tailscale VPN Manager" "Auto Userspace Fix + SSH"
-    printf " ${C}║${N}  ${B}${BOLD}[6]${N}  ${B}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Telebit Tunnel Manager" "HTTP & TCP Port Tunneling"
-    printf " ${C}║${N}  ${V}${BOLD}[7]${N}  ${V}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "ZeroTier Control Panel" "Private Mesh VPN Manager"
-    printf " ${C}║${N}  ${G}${BOLD}[8]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "SSHX Web Terminal" "Instant Shareable Browser SSH"
-    printf " ${C}║${N}  ${C}${BOLD}[9]${N}  ${C}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "VPS Information & GeoIP" "IPv4, IPv6, Location & Specs"
+    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "RDP Hub (noVNC & Only-RDP)" "XFCE + xRDP + VNC Suite"
+    printf " ${C}║${N}  ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Cloudflare Tunnel Manager" "Systemd & Screen (HTTP2)"
+    printf " ${C}║${N}  ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Ultimate Firewall Suite" "UFW / IPTables / Fail2ban"
+    printf " ${C}║${N}  ${M}${BOLD}[4]${N}  ${M}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "SSH Root Access Manager" "Root Auth / Pass / Lockdown"
+    printf " ${C}║${N}  ${C}${BOLD}[5]${N}  ${C}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Tailscale VPN Manager" "Auto Userspace Fix + SSH"
+    printf " ${C}║${N}  ${B}${BOLD}[6]${N}  ${B}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Telebit Tunnel Manager" "HTTP & TCP Port Tunneling"
+    printf " ${C}║${N}  ${V}${BOLD}[7]${N}  ${V}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "ZeroTier Control Panel" "Private Mesh VPN Manager"
+    printf " ${C}║${N}  ${G}${BOLD}[8]${N}  ${G}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "SSHX Web Terminal" "Instant Browser Terminal"
+    printf " ${C}║${N}  ${C}${BOLD}[9]${N}  ${C}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "VPS Information & GeoIP" "IPv4, IPv6, Location & Specs"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
-    printf " ${C}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Exit Tool Hub" "Close Session"
+    printf " ${C}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Exit Tool Hub" "Close Session"
     echo -e " ${C}╚${HR}╝${N}\n"
 }
 
-# Sub-page Breadcrumb Header
+# Sub-page Breadcrumb Header (Exact 75-char inner width, ASCII-safe)
 show_sub_header() {
-    local title="$1"
+    local title
+    title=$(ascii_clean "$1")
     local border_col="${2:-$C}"
     clear
     echo ""
@@ -231,7 +279,7 @@ launch_module() {
         return 1
     fi
 
-    printf "\r ${G}✓ ${W}${BOLD}%s${N} ${G}verified — Launching...%-18s${N}\n" "$name" ""
+    printf "\r ${G}✓ ${W}${BOLD}%s${N} ${G}verified - Launching...%-18s${N}\n" "$name" ""
     sleep 0.3
 
     chmod +x "$TMP_SCRIPT"
@@ -240,24 +288,67 @@ launch_module() {
 }
 
 # ==========================================================
-# OPTION [8]: SSHX COLLABORATIVE WEB TERMINAL
+# OPTION [8]: SSHX COLLABORATIVE WEB TERMINAL (CLEAN UI)
 # ==========================================================
+install_sshx_silent() {
+    export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
+    command -v sshx >/dev/null 2>&1 && return 0
+
+    local tmp_dir="/tmp/.spark_sshx_dl_$$"
+    mkdir -p "$tmp_dir"
+    (
+        cd "$tmp_dir" || exit 1
+        curl -sSf https://sshx.io/get | sh
+    )
+    local rc=$?
+
+    if [[ -x "${tmp_dir}/sshx" ]]; then
+        if [[ "$EUID" -eq 0 ]]; then
+            mv -f "${tmp_dir}/sshx" /usr/local/bin/sshx
+            chmod +x /usr/local/bin/sshx
+        else
+            mkdir -p "$HOME/.local/bin"
+            mv -f "${tmp_dir}/sshx" "$HOME/.local/bin/sshx"
+            chmod +x "$HOME/.local/bin/sshx"
+        fi
+    fi
+    rm -rf "$tmp_dir"
+
+    export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
+    command -v sshx >/dev/null 2>&1 || return "$rc"
+}
+
 run_sshx() {
-    show_sub_header "SSHX — INSTANT COLLABORATIVE WEB TERMINAL" "$G"
+    show_sub_header "SSHX - INSTANT COLLABORATIVE WEB TERMINAL" "$G"
 
-    echo -e " ${C}▸${N} ${W}Starting SSHX session...${N}"
-    echo -e " ${D}  A shareable browser terminal URL will appear below.${N}"
-    echo -e " ${D}  Press ${Y}Ctrl+C${D} anytime to stop SSHX and return to Tool Hub.${N}"
-    echo -e " ${D}${LINE}${N}\n"
+    local cur_user cur_shell
+    cur_user=$(ascii_clean "$(whoami 2>/dev/null || echo 'root')")
+    cur_shell=$(ascii_clean "${SHELL:-/bin/bash}")
 
-    # Run inside a subshell so Ctrl+C stops SSHX cleanly without exiting Tool Hub
+    # Clean Session Info Card (Exact 75-char inner width)
+    echo -e " ${G}╔${HR}╗${N}"
+    printf " ${G}║${N}  ${M}◈${N}  ${W}${BOLD}%-44.44s${N}${D}%24.24s${N}  ${G}║${N}\n" "SSHX TERMINAL SESSION" "[ SPARK TECH | SKA ]"
+    echo -e " ${G}╠${HR}╣${N}"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${G}${BOLD}%-52.52s${N}  ${G}║${N}\n" "Username" "${cur_user}"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${G}║${N}\n" "Host / Shell" "${HEADER_HOST} (${cur_shell})"
+    printf " ${G}║${N}  ${Y}▸${N} ${D}%-14.14s :${N} ${Y}%-52.52s${N}  ${G}║${N}\n" "Controls" "Press Ctrl+C anytime to stop & return to Hub"
+    echo -e " ${G}╚${HR}╝${N}\n"
+
+    # Silent binary setup with Neon Cyber animation (no raw curl/s3 logs)
+    run_step 1 2 "Preparing sshx binary (${cur_user})" install_sshx_silent || {
+        echo ""
+        read -rp " Press Enter to return to Tool Hub..."
+        return 1
+    }
+    run_step 2 2 "Generating secure SSHX link" sleep 0.6
+
+    echo -e "\n ${D}${LINE}${N}"
+
+    # Run sshx cleanly in subshell so Ctrl+C returns to Tool Hub
     (
         trap 'exit 0' INT
-        if command -v sshx >/dev/null 2>&1; then
-            sshx
-        else
-            curl -sSf https://sshx.io/get | sh -s run
-        fi
+        export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
+        sshx
     )
 
     echo -e "\n ${D}${LINE}${N}"
@@ -279,16 +370,16 @@ show_vps_info() {
     local ipv4 ipv6 local_ip
     ipv4=$(curl -4 -fsS --max-time 4 https://api.ipify.org 2>/dev/null || \
            curl -4 -fsS --max-time 4 https://ipv4.icanhazip.com 2>/dev/null | tr -d '[:space:]')
-    [[ -z "$ipv4" ]] && ipv4="Not Available (IPv6-Only / Offline)"
+    ipv4=$(ascii_clean "${ipv4:-Not Available (IPv6-Only / Offline)}")
 
     ipv6=$(curl -6 -fsS --max-time 4 https://api6.ipify.org 2>/dev/null || \
            curl -6 -fsS --max-time 4 https://ipv6.icanhazip.com 2>/dev/null | tr -d '[:space:]')
-    [[ -z "$ipv6" ]] && ipv6="Not Available"
+    ipv6=$(ascii_clean "${ipv6:-Not Available}")
 
-    local_ip=$(hostname -I 2>/dev/null | awk '{print $1}')
+    local_ip=$(ascii_clean "$(hostname -I 2>/dev/null | awk '{print $1}')")
     [[ -z "$local_ip" ]] && local_ip="N/A"
 
-    # 2. GeoIP Lookup (ip-api.com -> fallback ipinfo.io -> fallback ipwho.is)
+    # 2. GeoIP Lookup (ip-api.com -> fallback ipinfo.io)
     local geo_json=""
     local country="" country_code="" region="" city="" isp="" org="" asn="" tz=""
 
@@ -320,71 +411,73 @@ show_vps_info() {
     [[ -n "$region" ]] && location_str+="${location_str:+, }${region}"
     [[ -n "$country" ]] && location_str+="${location_str:+, }${country}"
     [[ -n "$country_code" ]] && location_str+=" (${country_code})"
-    [[ -z "$location_str" ]] && location_str="Unavailable"
+    location_str=$(ascii_clean "${location_str:-Unavailable}")
 
-    [[ -z "$isp" ]] && isp="Unavailable"
-    [[ -z "$org" ]] && org="$isp"
-    [[ -z "$asn" ]] && asn="Unavailable"
-    [[ -z "$tz" ]] && tz=$(timedatectl show -p Timezone --value 2>/dev/null || date +%Z)
+    isp=$(ascii_clean "${isp:-Unavailable}")
+    org=$(ascii_clean "${org:-$isp}")
+    asn=$(ascii_clean "${asn:-Unavailable}")
+    tz=$(ascii_clean "${tz:-$(timedatectl show -p Timezone --value 2>/dev/null || date +%Z)}")
 
-    # 3. Hardware & OS Details
+    # 3. Hardware & OS Details (all ASCII-cleaned for exact border alignment)
     local os_pretty kernel arch virt cpu_model cpu_cores ram_info swap_info disk_info up_str load_str
-    os_pretty=$(awk -F= '/^PRETTY_NAME=/ {gsub(/"/,"",$2); print $2}' /etc/os-release 2>/dev/null)
+    os_pretty=$(ascii_clean "$(awk -F= '/^PRETTY_NAME=/ {gsub(/"/,"",$2); print $2}' /etc/os-release 2>/dev/null)")
     [[ -z "$os_pretty" ]] && os_pretty="Linux"
-    kernel=$(uname -r 2>/dev/null || echo "N/A")
-    arch=$(uname -m 2>/dev/null || echo "N/A")
-    virt=$(systemd-detect-virt 2>/dev/null || echo "Unknown")
+    kernel=$(ascii_clean "$(uname -r 2>/dev/null || echo 'N/A')")
+    arch=$(ascii_clean "$(uname -m 2>/dev/null || echo 'N/A')")
+    virt=$(ascii_clean "$(systemd-detect-virt 2>/dev/null || echo 'Unknown')")
     [[ "$virt" == "none" ]] && virt="Dedicated / Bare Metal"
 
     cpu_model=$(awk -F: '/model name/ {print $2; exit}' /proc/cpuinfo 2>/dev/null | xargs)
     [[ -z "$cpu_model" ]] && cpu_model=$(lscpu 2>/dev/null | awk -F: '/Model name/ {print $2; exit}' | xargs)
-    [[ -z "$cpu_model" ]] && cpu_model="Unknown CPU"
-    cpu_cores=$(nproc 2>/dev/null || echo "?")
+    cpu_model=$(ascii_clean "${cpu_model:-Unknown CPU}")
+    cpu_cores=$(ascii_clean "$(nproc 2>/dev/null || echo '?')")
 
-    ram_info=$(free -h 2>/dev/null | awk '/^Mem:/ {print $3 " / " $2 " (Free: " $4 ")"}')
+    ram_info=$(ascii_clean "$(free -h 2>/dev/null | awk '/^Mem:/ {print $3 " / " $2 " (Free: " $4 ")"}')")
     [[ -z "$ram_info" ]] && ram_info="N/A"
-    swap_info=$(free -h 2>/dev/null | awk '/^Swap:/ {print $3 " / " $2}')
+    swap_info=$(ascii_clean "$(free -h 2>/dev/null | awk '/^Swap:/ {print $3 " / " $2}')")
     [[ -z "$swap_info" ]] && swap_info="N/A"
-    disk_info=$(df -h / 2>/dev/null | awk 'NR==2 {print $3 " / " $2 " (" $5 " used)"}')
+    disk_info=$(ascii_clean "$(df -h / 2>/dev/null | awk 'NR==2 {print $3 " / " $2 " (" $5 " used)"}')")
     [[ -z "$disk_info" ]] && disk_info="N/A"
-    up_str=$(uptime -p 2>/dev/null | sed 's/^up //' || uptime | awk '{print $3,$4}' | sed 's/,//')
-    load_str=$(uptime | awk -F'load average:' '{print $2}' | xargs)
+    up_str=$(ascii_clean "$(uptime -p 2>/dev/null | sed 's/^up //' || uptime | awk '{print $3,$4}' | sed 's/,//')")
+    load_str=$(ascii_clean "$(uptime | awk -F'load average:' '{print $2}' | xargs)")
+    [[ -z "$load_str" ]] && load_str="N/A"
 
     printf "\r\e[K\e[?25h"
 
-    # Display Network & GeoIP Card
+    # Display Network & GeoIP Card (Exact 75-char inner width)
     echo -e " ${C}╔${HR}╗${N}"
-    printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44s${N}${D}%24s${N}  ${C}║${N}\n" "NETWORK & VPS LOCATION (GEOIP)" "[ SPARK TECH | SKA ]"
+    printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44.44s${N}${D}%24.24s${N}  ${C}║${N}\n" "NETWORK & VPS LOCATION (GEOIP)" "[ SPARK TECH | SKA ]"
     echo -e " ${C}╠${HR}╣${N}"
-    printf " ${C}║${N}  ${G}▸${N} ${D}%-13s :${N} ${G}${BOLD}%-53.53s${N}  ${C}║${N}\n" "Public IPv4" "${ipv4}"
-    printf " ${C}║${N}  ${C}▸${N} ${D}%-13s :${N} ${C}%-53.53s${N}  ${C}║${N}\n" "Public IPv6" "${ipv6}"
-    printf " ${C}║${N}  ${B}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${C}║${N}\n" "Private IP" "${local_ip}"
-    printf " ${C}║${N}  ${Y}▸${N} ${D}%-13s :${N} ${Y}${BOLD}%-53.53s${N}  ${C}║${N}\n" "Location" "${location_str}"
-    printf " ${C}║${N}  ${V}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${C}║${N}\n" "ISP / Host" "${isp}"
-    printf " ${C}║${N}  ${V}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${C}║${N}\n" "Organization" "${org}"
-    printf " ${C}║${N}  ${M}▸${N} ${D}%-13s :${N} ${C}%-53.53s${N}  ${C}║${N}\n" "ASN" "${asn}"
-    printf " ${C}║${N}  ${B}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${C}║${N}\n" "Timezone" "${tz}"
+    printf " ${C}║${N}  ${G}▸${N} ${D}%-14.14s :${N} ${G}${BOLD}%-52.52s${N}  ${C}║${N}\n" "Public IPv4" "${ipv4}"
+    printf " ${C}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${C}%-52.52s${N}  ${C}║${N}\n" "Public IPv6" "${ipv6}"
+    printf " ${C}║${N}  ${B}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${C}║${N}\n" "Private IP" "${local_ip}"
+    printf " ${C}║${N}  ${Y}▸${N} ${D}%-14.14s :${N} ${Y}${BOLD}%-52.52s${N}  ${C}║${N}\n" "Location" "${location_str}"
+    printf " ${C}║${N}  ${V}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${C}║${N}\n" "ISP / Host" "${isp}"
+    printf " ${C}║${N}  ${V}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${C}║${N}\n" "Organization" "${org}"
+    printf " ${C}║${N}  ${M}▸${N} ${D}%-14.14s :${N} ${C}%-52.52s${N}  ${C}║${N}\n" "ASN" "${asn}"
+    printf " ${C}║${N}  ${B}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${C}║${N}\n" "Timezone" "${tz}"
     echo -e " ${C}╚${HR}╝${N}\n"
 
-    # Display Hardware & OS Card
+    # Display Hardware & OS Card (Exact 75-char inner width)
     echo -e " ${M}╔${HR}╗${N}"
-    printf " ${M}║${N}  ${C}◈${N}  ${W}${BOLD}%-44s${N}${D}%24s${N}  ${M}║${N}\n" "SYSTEM & HARDWARE SPECIFICATIONS" "[ LIVE TELEMETRY ]"
+    printf " ${M}║${N}  ${C}◈${N}  ${W}${BOLD}%-44.44s${N}${D}%24.24s${N}  ${M}║${N}\n" "SYSTEM & HARDWARE SPECIFICATIONS" "[ LIVE TELEMETRY ]"
     echo -e " ${M}╠${HR}╣${N}"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${M}║${N}\n" "Hostname" "${HEADER_HOST}"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${M}║${N}\n" "OS" "${os_pretty}"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${M}║${N}\n" "Kernel / Arch" "${kernel} (${arch})"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${Y}%-53.53s${N}  ${M}║${N}\n" "Virtualization" "${virt}"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${M}║${N}\n" "CPU" "${cpu_model} (${cpu_cores} vCPU)"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${G}%-53.53s${N}  ${M}║${N}\n" "Memory (RAM)" "${ram_info}"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${M}║${N}\n" "Swap" "${swap_info}"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${C}%-53.53s${N}  ${M}║${N}\n" "Disk (Root /)" "${disk_info}"
-    printf " ${M}║${N}  ${C}▸${N} ${D}%-13s :${N} ${W}%-53.53s${N}  ${M}║${N}\n" "Uptime / Load" "${up_str} | Load: ${load_str}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${M}║${N}\n" "Hostname" "${HEADER_HOST}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${M}║${N}\n" "OS" "${os_pretty}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${M}║${N}\n" "Kernel / Arch" "${kernel} (${arch})"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${Y}%-52.52s${N}  ${M}║${N}\n" "Virtualization" "${virt}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${M}║${N}\n" "CPU" "${cpu_model} (${cpu_cores} vCPU)"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${G}%-52.52s${N}  ${M}║${N}\n" "Memory (RAM)" "${ram_info}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${M}║${N}\n" "Swap" "${swap_info}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${C}%-52.52s${N}  ${M}║${N}\n" "Disk (Root /)" "${disk_info}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${M}║${N}\n" "Uptime" "${up_str}"
+    printf " ${M}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${Y}%-52.52s${N}  ${M}║${N}\n" "Load Average" "${load_str}"
     echo -e " ${M}╚${HR}╝${N}\n"
 
     read -rp " Press Enter to return to Tool Hub..."
 }
 
-# Exit Animation
+# Exit Animation (Exact 75-char inner width)
 exit_animation() {
     clear
     printf "\e[?25l"
