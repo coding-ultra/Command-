@@ -40,6 +40,10 @@ SYS_RAM=""
 SYS_IP=""
 SYS_NODE=""
 
+# Template Scanner Arrays
+TPL_IDS=()
+TPL_NAMES=()
+
 # Cloud-Init Image URLs
 IMG_UBU22="https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img"
 IMG_UBU24="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
@@ -246,6 +250,7 @@ show_menu() {
     box_row "$C" " ${C}${BOLD}[3]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' 'Create Convoy API Token')${N}${D}$(printf '%26.26s' 'Auto root@pam!convoy')${N}"
     box_row "$C" " ${V}${BOLD}[4]${N}  ${V}▸${N} ${W}$(printf '%-34.34s' 'Build Cloud-Init OS Templates')${N}${D}$(printf '%26.26s' 'Ubuntu 22/24 & Debian 12/13')${N}"
     box_row "$C" " ${B}${BOLD}[5]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Node, Storage & VM Info')${N}${D}$(printf '%26.26s' 'pvesm, Bridges & qm list')${N}"
+    box_row "$C" " ${R}${BOLD}[6]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Uninstall Menu')${N}${D}$(printf '%26.26s' 'Proxmox / Templates / All')${N}"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
     box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Exit Proxmox Manager')${N}${D}$(printf '%26.26s' 'Close Session')${N}"
@@ -275,7 +280,6 @@ configure_pve_hosts() {
     hostnamectl set-hostname "$short_name" 2>/dev/null || echo "$short_name" > /etc/hostname
     cp -f /etc/hosts /etc/hosts.bak 2>/dev/null || true
 
-    # Remove loopback 127.0.1.1 entries that break Proxmox cluster/pveproxy
     sed -i '/^127\.0\.1\.1/d' /etc/hosts
     sed -i "/[[:space:]]${short_name}\([[:space:]]\|$\)/d" /etc/hosts
     echo "${ip_addr} ${fqdn} ${short_name}" >> /etc/hosts
@@ -307,7 +311,6 @@ install_pve_packages() {
     apt-get install -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" \
         proxmox-ve postfix open-iscsi chrony || return 1
 
-    # Remove enterprise repos & os-prober cleanly
     rm -f /etc/apt/sources.list.d/pve-enterprise.list /etc/apt/sources.list.d/pve-enterprise.sources
     apt-get remove -y os-prober >/dev/null 2>&1 || true
     update-grub >/dev/null 2>&1 || true
@@ -389,7 +392,6 @@ install_proxmox_ve() {
 apply_pve_post_fix() {
     local code="${OS_CODENAME:-bookworm}"
 
-    # Disable enterprise repos (.list and .sources)
     local f
     for f in /etc/apt/sources.list.d/pve-enterprise.list /etc/apt/sources.list.d/ceph.list; do
         [[ -f "$f" ]] && sed -i 's/^\([^#]\)/# \1/' "$f"
@@ -398,7 +400,6 @@ apply_pve_post_fix() {
         [[ -f "$f" ]] && mv -f "$f" "${f}.disabled"
     done
 
-    # Add no-subscription repo
     if [[ -f "/usr/share/keyrings/proxmox-release-${code}.gpg" ]]; then
         echo "deb [signed-by=/usr/share/keyrings/proxmox-release-${code}.gpg] http://download.proxmox.com/debian/pve ${code} pve-no-subscription" > /etc/apt/sources.list.d/pve-no-subscription.list
     elif [[ -f "/etc/apt/trusted.gpg.d/proxmox-release-${code}.gpg" ]]; then
@@ -409,7 +410,6 @@ apply_pve_post_fix() {
         echo "deb [signed-by=/usr/share/keyrings/proxmox-release-${code}.gpg] http://download.proxmox.com/debian/pve ${code} pve-no-subscription" > /etc/apt/sources.list.d/pve-no-subscription.list
     fi
 
-    # Patch subscription popup nag safely
     local js_file="/usr/share/javascript/proxmox-widget-toolkit/proxmoxlib.js"
     if [[ -f "$js_file" ]]; then
         [[ ! -f "${js_file}.bak" ]] && cp -f "$js_file" "${js_file}.bak"
@@ -452,7 +452,6 @@ create_convoy_token() {
     tok_name=$(ascii_clean "${tok_name:-convoy}" | tr -cd 'A-Za-z0-9_-')
     [[ -z "$tok_name" ]] && tok_name="convoy"
 
-    # Check if token already exists
     if pveum user token list root@pam 2>/dev/null | grep -qw "$tok_name"; then
         echo -e "\n ${Y}▸ Token '${tok_name}' already exists for root@pam.${N}"
         echo -ne " ${Y}▸ ${W}Delete old token & generate a fresh secret? ${D}(y/N)${W}: ${G}"
@@ -551,7 +550,6 @@ create_single_template() {
         --net0 "virtio,bridge=${bridge}" \
         --ostype l26 || { rm -f "$img_file"; return 1; }
 
-    # Works cleanly for both LVM-thin (local-lvm) & Directory (local) on PVE 7.4+/8/9
     if ! qm set "$vmid" --scsihw virtio-scsi-pci --scsi0 "${storage}:0,import-from=${img_file}" >/dev/null 2>&1; then
         local imp_out vol_id
         imp_out=$(qm importdisk "$vmid" "$img_file" "$storage" 2>&1) || { echo "$imp_out"; rm -f "$img_file"; return 1; }
@@ -688,6 +686,338 @@ show_node_info() {
     fi
 }
 
+# ==========================================================
+# OPTION [6]: UNINSTALL HELPERS & 3 SUB-OPTIONS
+# ==========================================================
+destroy_vm_safe() {
+    local vmid="$1"
+    qm stop "$vmid" --skiplock 1 >/dev/null 2>&1 || qm stop "$vmid" >/dev/null 2>&1 || true
+    qm unlock "$vmid" >/dev/null 2>&1 || true
+    qm destroy "$vmid" --purge --destroy-unreferenced-disks 1 >/dev/null 2>&1 || \
+    qm destroy "$vmid" --purge >/dev/null 2>&1
+}
+
+scan_os_templates() {
+    TPL_IDS=()
+    TPL_NAMES=()
+    command -v qm >/dev/null 2>&1 || return 1
+
+    local vmid name cfg
+    while read -r vmid name _; do
+        [[ ! "$vmid" =~ ^[0-9]+$ ]] && continue
+        cfg=$(qm config "$vmid" 2>/dev/null || true)
+        if grep -qE '^template:[[:space:]]*1' <<< "$cfg"; then
+            TPL_IDS+=("$vmid")
+            TPL_NAMES+=("${name:-template-${vmid}}")
+        fi
+    done < <(qm list 2>/dev/null | awk 'NR>1 {print $1, $2}')
+}
+
+ensure_debian_kernel() {
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -y || true
+    apt-get install -y linux-image-amd64 || return 1
+}
+
+purge_all_vms_and_templates() {
+    if command -v qm >/dev/null 2>&1; then
+        local vmid
+        while read -r vmid _; do
+            [[ ! "$vmid" =~ ^[0-9]+$ ]] && continue
+            destroy_vm_safe "$vmid" || true
+        done < <(qm list 2>/dev/null | awk 'NR>1 {print $1}')
+    fi
+
+    if command -v pct >/dev/null 2>&1; then
+        local ctid
+        while read -r ctid _; do
+            [[ ! "$ctid" =~ ^[0-9]+$ ]] && continue
+            pct stop "$ctid" --skiplock 1 >/dev/null 2>&1 || pct stop "$ctid" >/dev/null 2>&1 || true
+            pct unlock "$ctid" >/dev/null 2>&1 || true
+            pct destroy "$ctid" --purge >/dev/null 2>&1 || true
+        done < <(pct list 2>/dev/null | awk 'NR>1 {print $1}')
+    fi
+
+    rm -f /tmp/pve_tpl_*.img
+}
+
+purge_proxmox_only() {
+    local wipe_vz="${1:-0}"
+    export DEBIAN_FRONTEND=noninteractive
+    touch /please-remove-proxmox-ve
+
+    local svc
+    for svc in pveproxy pvedaemon pvestatd pve-ha-lrm pve-ha-crm pve-firewall pvescheduler pve-cluster corosync; do
+        systemctl stop "$svc" 2>/dev/null || true
+        systemctl disable "$svc" 2>/dev/null || true
+    done
+
+    local pkgs=()
+    mapfile -t pkgs < <(dpkg-query -W -f='${Package}\n' 'proxmox-*' 'pve-*' 'qemu-server' 'libpve-*' 'corosync' 'lxc-pve' 'novnc-pve' 'spiceterm' 'vncterm' 2>/dev/null | sort -u)
+    if ((${#pkgs[@]} > 0)); then
+        apt-get purge -y "${pkgs[@]}" || apt-get purge -y proxmox-ve pve-manager pve-cluster || {
+            rm -f /please-remove-proxmox-ve
+            return 1
+        }
+    fi
+
+    rm -f /please-remove-proxmox-ve
+    rm -f /etc/apt/sources.list.d/pve-install-repo.list \
+          /etc/apt/sources.list.d/pve-no-subscription.list \
+          /etc/apt/sources.list.d/pve-enterprise.list \
+          /etc/apt/sources.list.d/pve-enterprise.sources \
+          /etc/apt/sources.list.d/pve-enterprise.sources.disabled \
+          /etc/apt/sources.list.d/ceph.list \
+          /etc/apt/sources.list.d/ceph.sources \
+          /etc/apt/sources.list.d/ceph.sources.disabled \
+          /usr/share/keyrings/proxmox-release-*.gpg
+
+    rm -rf /etc/pve /var/lib/pve-cluster /var/lib/pve-manager /var/log/pve /var/log/pveproxy /etc/corosync "$TOKEN_FILE"
+    [[ "$wipe_vz" -eq 1 ]] && rm -rf /var/lib/vz
+
+    apt-get autoremove -y --purge || true
+    apt-get update -y || true
+    update-grub >/dev/null 2>&1 || true
+}
+
+# --- SUB-OPTION [1]: UNINSTALL ONLY PROXMOX VE ---
+uninstall_only_proxmox() {
+    show_sub_header "UNINSTALL ONLY PROXMOX VE" "$Y"
+
+    if ! command -v pveversion >/dev/null 2>&1 && ! dpkg -l proxmox-ve >/dev/null 2>&1; then
+        echo -e " ${Y}▸ Proxmox VE does not appear to be installed on this server.${N}"
+        return 0
+    fi
+
+    echo -e " ${Y}${BOLD}◈ UNINSTALL ONLY PROXMOX VE${N}"
+    echo -e " ${D}${LINE}${N}"
+    echo -e " ${W}▸ Installs standard Debian kernel (linux-image-amd64) safely first${N}"
+    echo -e " ${W}▸ Removes Proxmox VE packages, services, repos & /etc/pve configs${N}"
+    echo -e " ${W}▸ Does NOT destroy /var/lib/vz or raw VM/template disk volumes${N}\n"
+
+    echo -ne " ${R}▸ ${W}Confirm uninstall ONLY Proxmox VE? ${D}(y/N)${W}: ${R}"
+    read -r confirm
+    printf "${N}"
+    [[ ! "$confirm" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
+
+    echo ""
+    run_step 1 2 "Ensuring standard Debian kernel" ensure_debian_kernel || return 1
+    run_step 2 2 "Purging Proxmox VE & updating GRUB" purge_proxmox_only 0 || return 1
+
+    echo ""
+    echo -e " ${G}╔${HR}╗${N}"
+    box_row "$G" "${G}${BOLD}✓ PROXMOX VE UNINSTALLED${N}                         ${M}${BOLD}SPARK TECH | SKA${N}"
+    echo -e " ${G}╠${HR}╣${N}"
+    box_row "$G" "${Y}▸${N} ${D}Next Step :${N} ${Y}Reboot now to switch back to standard Debian kernel.${N}"
+    echo -e " ${G}╚${HR}╝${N}\n"
+
+    echo -ne " ${Y}▸ ${W}Reboot server now? ${D}(y/N)${W}: ${G}"
+    read -r do_reboot
+    printf "${N}"
+    [[ "$do_reboot" =~ ^[Yy]$ ]] && reboot
+}
+
+# --- SUB-OPTION [2]: UNINSTALL ONLY OS TEMPLATE(S) WITH SELECTOR ---
+uninstall_only_templates() {
+    show_sub_header "UNINSTALL ONLY OS TEMPLATE(S)" "$V"
+
+    if ! command -v qm >/dev/null 2>&1; then
+        echo -e " ${R}✕ qm command not found! Proxmox VE is required to manage OS templates.${N}"
+        return 1
+    fi
+
+    scan_os_templates
+
+    if ((${#TPL_IDS[@]} == 0)); then
+        echo -e " ${Y}▸ No Cloud-Init / VM OS templates found on this node.${N}"
+        echo -ne "\n ${C}▸ ${W}Enter a VMID manually to delete (or press Enter to go back): ${C}"
+        read -r manual_id
+        printf "${N}"
+        [[ -z "$manual_id" ]] && return 0
+        if [[ ! "$manual_id" =~ ^[0-9]+$ ]] || ! qm status "$manual_id" >/dev/null 2>&1; then
+            echo -e " ${R}✕ VMID '${manual_id}' not found.${N}"
+            return 1
+        fi
+        echo -ne " ${R}▸ ${W}Delete VMID ${Y}${manual_id}${W} permanently? ${D}(y/N)${W}: ${R}"
+        read -r conf_m
+        printf "${N}"
+        [[ ! "$conf_m" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
+        echo ""
+        run_step 1 1 "Deleting VMID ${manual_id}" destroy_vm_safe "$manual_id" || return 1
+        return 0
+    fi
+
+    echo -e " ${V}╔${HR}╗${N}"
+    box_row "$V" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'SELECT OS TEMPLATE(S) TO DELETE')${N}${D}$(printf '%24.24s' "[ FOUND: ${#TPL_IDS[@]} ]")${N}"
+    echo -e " ${V}╠${HR}╣${N}"
+    box_empty "$V"
+
+    local i num
+    for ((i=0; i<${#TPL_IDS[@]}; i++)); do
+        num=$((i + 1))
+        box_row "$V" " ${C}${BOLD}[${num}]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' "${TPL_NAMES[$i]}")${N}${D}$(printf '%26.26s' "VMID: ${TPL_IDS[$i]}")${N}"
+    done
+
+    box_empty "$V"
+    echo -e " ${V}║  ${D}${THIN}${V}  ║${N}"
+    box_row "$V" " ${R}${BOLD}[A]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Delete ALL OS Templates')${N}${D}$(printf '%26.26s' "Purge All ${#TPL_IDS[@]} Templates")${N}"
+    box_row "$V" " ${Y}${BOLD}[M]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Enter Custom VMID Manually')${N}${D}$(printf '%26.26s' 'Specific VMID')${N}"
+    box_row "$V" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Back to Uninstall Menu')${N}${D}$(printf '%26.26s' 'Cancel')${N}"
+    echo -e " ${V}╚${HR}╝${N}\n"
+
+    echo -e " ${D}  Tip: Enter single (e.g. 1), multiple (e.g. 1 3 or 1,2), A, M, or 0.${N}"
+    echo -ne " ${C}▸ ${W}Select template(s) to uninstall : ${R}"
+    read -r sel_raw
+    printf "${N}"
+
+    [[ -z "$sel_raw" || "$sel_raw" == "0" ]] && return 0
+
+    local del_ids=()
+    local del_names=()
+
+    if [[ "${sel_raw,,}" == "a" ]]; then
+        del_ids=("${TPL_IDS[@]}")
+        del_names=("${TPL_NAMES[@]}")
+    elif [[ "${sel_raw,,}" == "m" ]]; then
+        echo -ne " ${C}▸ ${W}Enter exact VMID to delete : ${R}"
+        read -r custom_id
+        printf "${N}"
+        if [[ ! "$custom_id" =~ ^[0-9]+$ ]] || ! qm status "$custom_id" >/dev/null 2>&1; then
+            echo -e "\n ${R}✕ Invalid or non-existent VMID: ${custom_id}${N}"
+            return 1
+        fi
+        del_ids=("$custom_id")
+        del_names=("VMID-${custom_id}")
+    else
+        local normalized token idx
+        normalized="${sel_raw//,/ }"
+        for token in $normalized; do
+            if [[ "$token" =~ ^[0-9]+$ ]] && ((token >= 1 && token <= ${#TPL_IDS[@]})); then
+                idx=$((token - 1))
+                del_ids+=("${TPL_IDS[$idx]}")
+                del_names+=("${TPL_NAMES[$idx]}")
+            else
+                echo -e "\n ${R}✕ Invalid selection token: ${token}${N}"
+                return 1
+            fi
+        done
+    fi
+
+    if ((${#del_ids[@]} == 0)); then
+        echo -e "\n ${R}✕ No valid templates selected.${N}"
+        return 1
+    fi
+
+    echo -e "\n ${Y}▸ Selected for permanent deletion:${N}"
+    for ((i=0; i<${#del_ids[@]}; i++)); do
+        echo -e "   ${R}✕${N} ${W}${del_names[$i]}${N} ${D}(VMID: ${del_ids[$i]})${N}"
+    done
+
+    echo -ne "\n ${R}▸ ${W}Confirm permanent delete of ${#del_ids[@]} template(s)? ${D}(y/N)${W}: ${R}"
+    read -r conf_del
+    printf "${N}"
+    [[ ! "$conf_del" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
+
+    echo ""
+    local total_del=${#del_ids[@]} step_n
+    for ((i=0; i<total_del; i++)); do
+        step_n=$((i + 1))
+        run_step "$step_n" "$total_del" "Removing ${del_names[$i]} (${del_ids[$i]})" destroy_vm_safe "${del_ids[$i]}" || true
+    done
+
+    echo -e "\n ${D}${LINE}${N}"
+    echo -e " ${G}${BOLD}✓ TEMPLATE CLEANUP COMPLETE${N} ${D}│${N} ${W}Cleaned by ${M}${BOLD}SPARK TECH | SKA${N}"
+}
+
+# --- SUB-OPTION [3]: UNINSTALL ALL (TEMPLATES + VMs + PROXMOX) ---
+uninstall_all_proxmox() {
+    show_sub_header "UNINSTALL ALL (PROXMOX + TEMPLATES + VMs)" "$R"
+
+    echo -e " ${R}${BOLD}◈ CRITICAL WARNING — FULL WIPE${N}"
+    echo -e " ${D}${LINE}${N}"
+    echo -e " ${W}▸ Permanently destroys ALL OS Templates, VMs & LXC containers${N}"
+    echo -e " ${W}▸ Removes Convoy API tokens & /root/proxmox_convoy_token.txt${N}"
+    echo -e " ${W}▸ Installs standard Debian kernel & purges Proxmox VE + /var/lib/vz${N}\n"
+
+    echo -ne " ${R}▸ ${W}Type ${R}${BOLD}DELETE ALL${N}${W} to confirm complete removal: ${R}"
+    read -r confirm_phrase
+    printf "${N}"
+    if [[ "$confirm_phrase" != "DELETE ALL" ]]; then
+        echo -e "\n ${D}○ Full uninstall cancelled.${N}"
+        return 0
+    fi
+
+    echo ""
+    run_step 1 4 "Destroying all OS templates, VMs & LXC" purge_all_vms_and_templates || true
+    run_step 2 4 "Removing Convoy API tokens" bash -c 'pveum user token remove root@pam convoy >/dev/null 2>&1 || true; rm -f /root/proxmox_convoy_token.txt'
+    run_step 3 4 "Ensuring standard Debian kernel" ensure_debian_kernel || return 1
+    run_step 4 4 "Purging Proxmox VE, configs & /var/lib/vz" purge_proxmox_only 1 || return 1
+
+    echo ""
+    echo -e " ${G}╔${HR}╗${N}"
+    box_row "$G" "${G}${BOLD}✓ FULL UNINSTALL COMPLETE${N}                        ${M}${BOLD}SPARK TECH | SKA${N}"
+    echo -e " ${G}╠${HR}╣${N}"
+    box_row "$G" "${Y}▸${N} ${D}Next Step :${N} ${Y}Reboot now to boot cleanly into standard Debian.${N}"
+    echo -e " ${G}╚${HR}╝${N}\n"
+
+    echo -ne " ${Y}▸ ${W}Reboot server now? ${D}(y/N)${W}: ${G}"
+    read -r do_reboot
+    printf "${N}"
+    [[ "$do_reboot" =~ ^[Yy]$ ]] && reboot
+}
+
+# --- MAIN UNINSTALL SUB-MENU ---
+uninstall_menu() {
+    while true; do
+        show_sub_header "UNINSTALL MENU (PROXMOX / TEMPLATES / ALL)" "$R"
+
+        echo -e " ${R}╔${HR}╗${N}"
+        box_row "$R" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'SELECT WHAT TO UNINSTALL')${N}${D}$(printf '%24.24s' '[ SPARK TECH | SKA ]')${N}"
+        echo -e " ${R}╠${HR}╣${N}"
+        box_empty "$R"
+        box_row "$R" " ${Y}${BOLD}[1]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Only Proxmox VE')${N}${D}$(printf '%26.26s' 'Keep VM/Template Disks')${N}"
+        box_row "$R" " ${V}${BOLD}[2]${N}  ${V}▸${N} ${W}$(printf '%-34.34s' 'Only OS Template(s)')${N}${D}$(printf '%26.26s' 'Select Template to Delete')${N}"
+        box_row "$R" " ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Uninstall ALL')${N}${D}$(printf '%26.26s' 'Templates + VMs + Proxmox')${N}"
+        box_empty "$R"
+        echo -e " ${R}║  ${D}${THIN}${R}  ║${N}"
+        box_row "$R" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Back to Main Menu')${N}${D}$(printf '%26.26s' 'Return')${N}"
+        echo -e " ${R}╚${HR}╝${N}\n"
+
+        echo -e " ${R}╔═[${M}${BOLD}UNINSTALL${N}${R}]═[${D}SELECT 0-3${R}]${N}"
+        echo -ne " ${R}╚═${M}❯ ${W}"
+        read -r u_opt
+        printf "${N}"
+
+        case "$u_opt" in
+            1)
+                transition_anim "Opening Proxmox VE Uninstaller"
+                uninstall_only_proxmox
+                echo ""
+                read -rp " Press Enter to return to Uninstall Menu..."
+                ;;
+            2)
+                transition_anim "Scanning OS Templates"
+                uninstall_only_templates
+                echo ""
+                read -rp " Press Enter to return to Uninstall Menu..."
+                ;;
+            3)
+                transition_anim "Opening Full Proxmox Wipe"
+                uninstall_all_proxmox
+                echo ""
+                read -rp " Press Enter to return to Uninstall Menu..."
+                ;;
+            0|b|B)
+                return 0
+                ;;
+            *)
+                echo -e "\n ${R}✕ Invalid selection! Please choose 0-3.${N}"
+                sleep 0.9
+                ;;
+        esac
+    done
+}
+
 # Exit Animation
 exit_animation() {
     clear
@@ -715,7 +1045,7 @@ while true; do
     show_header
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}PROXMOX VE${N}${C}]═[${D}SELECT 0-5${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}PROXMOX VE${N}${C}]═[${D}SELECT 0-6${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r option
     printf "${N}"
@@ -751,12 +1081,16 @@ while true; do
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
+        6)
+            transition_anim "Opening Uninstall Menu"
+            uninstall_menu
+            ;;
         0|q|Q|exit)
             exit_animation
             exit 0
             ;;
         *)
-            echo -e "\n ${R}✕ Invalid selection! Please choose 0-5.${N}"
+            echo -e "\n ${R}✕ Invalid selection! Please choose 0-6.${N}"
             sleep 0.9
             ;;
     esac
