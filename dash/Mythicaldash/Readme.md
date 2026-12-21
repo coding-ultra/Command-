@@ -11,7 +11,7 @@ Unified, automated CLI installer and manager for **MythicalDash v3** and **Mythi
 ## Command
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/dash/Mythicaldash/run.sh](https://raw.githubusercontent.com/coding-ultra/Command-/main/dash/Mythicaldash/run.sh))
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/dash/Mythicaldash/run.sh)
 ```
 
 > Opens an interactive menu to launch **MythicalDash v3** or **MythicalDash v4**, automatically fetches the latest script, cleans CRLF/copy-paste issues, validates syntax before starting, and returns to the Hub menu on exit.
