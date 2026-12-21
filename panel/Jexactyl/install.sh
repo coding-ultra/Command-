@@ -156,7 +156,7 @@ show_header() {
     echo -e " ${M}║${N}    ${D}${BOLD} ╚════╝ ╚══════╝╚═╝  ╚═╝╚═╝  ╚═╝ ╚═════╝   ╚═╝      ╚═╝   ╚══════╝${N}     ${M}║${N}"
     box_empty "$M"
     echo -e " ${M}╠${HR}╣${N}"
-    printf " ${M}║${N}     ${G}● ONLINE${N}   ${D}│${N}   ${W}${BOLD}JEXACTYL v11.0${N}   ${D}│${N}   ${Y}${BOLD}SPARK TECH | SKA${N}   ${D}│${N}   ${C}%-5.5s${N}      ${M}║${N}\n" "$now_hm"
+    printf " ${M}║${N}     ${G}● ONLINE${N}   ${D}│${N}   ${W}${BOLD}JEXACTYL v1.0.0${N}   ${D}│${N}   ${Y}${BOLD}SPARK TECH | SKA${N}   ${D}│${N}   ${C}%-5.5s${N}      ${M}║${N}\n" "$now_hm"
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
