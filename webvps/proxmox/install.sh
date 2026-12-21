@@ -11,7 +11,6 @@ cleanup() {
 trap 'cleanup; echo ""; exit 0' INT TERM
 trap 'cleanup' EXIT
 
-# Neon Cyber Color Palette (SPARK TECH | SKA)
 M="\e[95m"
 C="\e[96m"
 B="\e[94m"
@@ -296,7 +295,11 @@ install_pve_packages() {
 
     rm -f /etc/apt/sources.list.d/pve-enterprise.list /etc/apt/sources.list.d/pve-enterprise.sources
     apt-get remove -y os-prober >/dev/null 2>&1 || true
-    update-grub >/dev/null 2>&1 || true
+    if command -v update-grub >/dev/null 2>&1; then
+        update-grub >/dev/null 2>&1 || true
+    elif command -v grub-mkconfig >/dev/null 2>&1; then
+        grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || true
+    fi
 }
 
 install_proxmox_ve() {
@@ -657,9 +660,6 @@ show_node_info() {
     fi
 }
 
-# ==========================================================
-# OPTION [6]: UNINSTALL HELPERS (INITRAMFS HOOK FIX INCLUDED)
-# ==========================================================
 destroy_vm_safe() {
     local vmid="$1"
     qm stop "$vmid" --skiplock 1 >/dev/null 2>&1 || qm stop "$vmid" >/dev/null 2>&1 || true
@@ -727,7 +727,6 @@ purge_proxmox_only() {
         systemctl disable "$svc" 2>/dev/null || true
     done
 
-    # Remove stale Proxmox boot/initramfs hooks BEFORE purging to prevent initramfs-tools exit 127
     rm -f /etc/initramfs/post-update.d/proxmox-boot-sync \
           /etc/kernel/postinst.d/zz-proxmox-boot \
           /etc/kernel/postrm.d/zz-proxmox-boot
@@ -738,7 +737,6 @@ purge_proxmox_only() {
         apt-get purge -y "${pkgs[@]}" || apt-get purge -y proxmox-ve pve-manager pve-cluster || true
     fi
 
-    # Clean hooks again in case dpkg recreated them, then repair initramfs & GRUB
     rm -f /please-remove-proxmox-ve \
           /etc/initramfs/post-update.d/proxmox-boot-sync \
           /etc/kernel/postinst.d/zz-proxmox-boot \
@@ -762,7 +760,14 @@ purge_proxmox_only() {
     apt-get autoremove -y --purge || true
     apt-get update -y || true
     update-initramfs -u || true
-    update-grub || return 1
+
+    if command -v update-grub >/dev/null 2>&1; then
+        update-grub || return 1
+    elif command -v grub-mkconfig >/dev/null 2>&1; then
+        grub-mkconfig -o /boot/grub/grub.cfg || return 1
+    elif command -v bootctl >/dev/null 2>&1; then
+        bootctl update >/dev/null 2>&1 || true
+    fi
 }
 
 uninstall_only_proxmox() {
@@ -786,7 +791,7 @@ uninstall_only_proxmox() {
 
     echo ""
     run_step 1 2 "Ensuring standard Debian kernel" ensure_debian_kernel || return 1
-    run_step 2 2 "Purging Proxmox VE & updating GRUB" purge_proxmox_only 0 || return 1
+    run_step 2 2 "Purging Proxmox VE & updating bootloader" purge_proxmox_only 0 || return 1
 
     echo ""
     echo -e " ${G}╔${HR}╗${N}"
