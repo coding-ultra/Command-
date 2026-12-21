@@ -344,10 +344,11 @@ configure_convoy_env() {
         set_env_kv ".env" "APP_KEY" "$gen_key"
     fi
 
-    # Core required Convoy variables (APP_DOMAIN is required by Caddy in docker-compose)
+    # Core required Convoy variables (APP_DOMAIN for Caddy, DB/POSTGRES_PASSWORD for DB)
     set_env_kv ".env" "APP_DOMAIN" "$APP_DOMAIN"
     set_env_kv ".env" "APP_URL" "$APP_URL"
     set_env_kv ".env" "DB_PASSWORD" "$DB_PASS"
+    set_env_kv ".env" "POSTGRES_PASSWORD" "$DB_PASS"
     set_env_kv ".env" "DB_ROOT_PASSWORD" "$DB_ROOT_PASS"
     grep -q "^MYSQL_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MYSQL_PASSWORD" "$DB_PASS"
     grep -q "^MYSQL_ROOT_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MYSQL_ROOT_PASSWORD" "$DB_ROOT_PASS"
@@ -379,13 +380,44 @@ configure_convoy_env() {
     return 0
 }
 
+# Sync PostgreSQL user password to match .env DB_PASSWORD (fixes pre-existing volume mismatches)
+sync_postgres_password() {
+    cd "$PANEL_DIR" || return 0
+    detect_compose_cmd || return 0
+
+    "${COMPOSE_CMD[@]}" config --services 2>/dev/null | grep -qx 'postgres' || return 0
+
+    local db_user db_name db_pass
+    db_user=$(grep -E '^DB_USERNAME=' .env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+    db_name=$(grep -E '^DB_DATABASE=' .env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+    db_pass=$(grep -E '^DB_PASSWORD=' .env 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '"' | tr -d "'")
+    [[ -z "$db_user" ]] && db_user="convoy"
+    [[ -z "$db_name" ]] && db_name="convoy"
+    [[ -z "$db_pass" ]] && return 0
+
+    # Wait up to 30s for PostgreSQL to accept connections
+    local attempt=1
+    while ((attempt <= 15)); do
+        if "${COMPOSE_CMD[@]}" exec -T postgres pg_isready -U "$db_user" >/dev/null 2>&1 || \
+           "${COMPOSE_CMD[@]}" exec -T postgres pg_isready >/dev/null 2>&1; then
+            break
+        fi
+        sleep 2
+        ((attempt++))
+    done
+
+    local sql_pass="${db_pass//\'/\'\'}"
+    "${COMPOSE_CMD[@]}" exec -T postgres psql -U "$db_user" -d "$db_name" -c "ALTER USER \"${db_user}\" WITH PASSWORD '${sql_pass}';" >/dev/null 2>&1 || \
+    "${COMPOSE_CMD[@]}" exec -T postgres psql -U "$db_user" -d postgres -c "ALTER USER \"${db_user}\" WITH PASSWORD '${sql_pass}';" >/dev/null 2>&1 || \
+    "${COMPOSE_CMD[@]}" exec -T postgres psql -U postgres -d postgres -c "ALTER USER \"${db_user}\" WITH PASSWORD '${sql_pass}';" >/dev/null 2>&1 || true
+}
+
 # Probe running Compose services to find the exact container that has php + artisan
 detect_app_service() {
     cd "$PANEL_DIR" || return 1
     local svcs svc
     svcs=$("${COMPOSE_CMD[@]}" config --services 2>/dev/null || true)
 
-    # 1. Check common Convoy PHP container names (including FrankenPHP 'web')
     for svc in workspace php app php-fpm convoy panel web worker; do
         if grep -qx "$svc" <<< "$svcs"; then
             if "${COMPOSE_CMD[@]}" exec -T "$svc" sh -c 'command -v php >/dev/null 2>&1 && ( [ -f artisan ] || [ -f /var/www/html/artisan ] || [ -f /app/artisan ] )' >/dev/null 2>&1; then
@@ -395,7 +427,6 @@ detect_app_service() {
         fi
     done
 
-    # 2. Fallback: scan every service in Compose file
     for svc in $svcs; do
         if "${COMPOSE_CMD[@]}" exec -T "$svc" sh -c 'command -v php >/dev/null 2>&1 && ( [ -f artisan ] || [ -f /var/www/html/artisan ] || [ -f /app/artisan ] )' >/dev/null 2>&1; then
             echo "$svc"
@@ -429,6 +460,9 @@ init_convoy_artisan() {
     cd "$PANEL_DIR" || return 1
     detect_compose_cmd || { echo "Docker Compose command not found."; return 1; }
 
+    # Ensure PostgreSQL password matches .env before migrating
+    sync_postgres_password
+
     # Wait up to 30s for the PHP container to finish starting
     local app_svc="" wait_try=1
     while ((wait_try <= 10)); do
@@ -457,6 +491,10 @@ init_convoy_artisan() {
             "${COMPOSE_CMD[@]}" exec -T "$app_svc" php "$art_path" optimize:clear >/dev/null 2>&1 || true
             return 0
         fi
+        # Re-sync password on auth error in case postgres just finished initializing
+        if grep -qi "password authentication failed" <<< "$mig_out"; then
+            sync_postgres_password
+        fi
         sleep 3
         ((attempt++))
     done
@@ -473,7 +511,7 @@ detect_user_make_cmd() {
     local art_path="$2"
     local list_out cmd
     list_out=$("${COMPOSE_CMD[@]}" exec -T "$app_svc" php "$art_path" list 2>/dev/null || true)
-    for cmd in "c:user:make" "convoy:user:make" "p:user:make" "user:make"; do
+    for cmd in "c:user:make" "convoy:user:make" "p:user:make" "user:make" "user:create"; do
         if grep -q "$cmd" <<< "$list_out"; then
             echo "$cmd"
             return 0
@@ -561,7 +599,7 @@ install_convoy() {
 
     print_section "03" "CONTAINERS, KEYGEN & MIGRATIONS"
     run_step 5 $TOTAL "Starting Docker containers" start_convoy_containers || return 1
-    run_step 6 $TOTAL "Running DB migrations & cache" init_convoy_artisan || return 1
+    run_step 6 $TOTAL "Syncing DB & running migrations" init_convoy_artisan || return 1
 
     # Interactive Admin Account Setup
     print_section "04" "CREATE CONVOY ADMIN ACCOUNT"
@@ -627,7 +665,7 @@ update_convoy() {
         true
     " || return 1
     run_step 3 4 "Restarting Docker containers" start_convoy_containers || return 1
-    run_step 4 4 "Running migrations & clearing cache" init_convoy_artisan || return 1
+    run_step 4 4 "Syncing DB & running migrations" init_convoy_artisan || return 1
 
     echo -e "\n ${D}${LINE}${N}"
     echo -e " ${G}${BOLD}✓ UPDATE COMPLETE${N} ${D}│${N} ${W}Convoy updated by ${M}${BOLD}SPARK TECH | SKA${N}"
