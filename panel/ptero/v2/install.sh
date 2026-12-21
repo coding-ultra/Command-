@@ -681,23 +681,27 @@ backup_panel() {
 install_ptero_repos_pkgs() {
     export DEBIAN_FRONTEND=noninteractive
     apt-get update -qq || return 1
-    apt-get install -y -qq curl wget apt-transport-https ca-certificates gnupg unzip git tar sudo lsb-release software-properties-common jq cron openssl || return 1
+    apt-get install -y -qq curl wget apt-transport-https ca-certificates gnupg unzip git tar sudo lsb-release jq cron openssl || return 1
 
     local os_fam
     os_fam=$(lsb_release -is 2>/dev/null | tr '[:upper:]' '[:lower:]' || echo "$SYS_OS_ID")
     mkdir -p --mode=0755 /usr/share/keyrings
 
     if [[ "$os_fam" == *"ubuntu"* ]]; then
+        apt-get install -y -qq software-properties-common || true
         LC_ALL=C.UTF-8 add-apt-repository -y ppa:ondrej/php >/dev/null 2>&1 || true
     elif [[ "$os_fam" == *"debian"* ]]; then
-        local code="${SYS_CODENAME:-$(lsb_release -cs 2>/dev/null || echo 'bookworm')}"
-        curl -fsSL https://packages.sury.org/php/apt.gpg | gpg --dearmor --yes -o /usr/share/keyrings/sury-php.gpg 2>/dev/null || true
-        echo "deb [signed-by=/usr/share/keyrings/sury-php.gpg] https://packages.sury.org/php/ ${code} main" > /etc/apt/sources.list.d/sury-php.list
-    fi
-
-    if curl -fsSL https://packages.redis.io/gpg | gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg 2>/dev/null; then
-        local rcode="${SYS_CODENAME:-$(lsb_release -cs 2>/dev/null || echo '')}"
-        [[ -n "$rcode" ]] && echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${rcode} main" > /etc/apt/sources.list.d/redis.list
+        local code="${SYS_CODENAME:-$(lsb_release -cs 2>/dev/null || echo 'trixie')}"
+        if curl -fsSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb 2>/dev/null && \
+           dpkg -i /tmp/debsuryorg-archive-keyring.deb >/dev/null 2>&1 && \
+           [[ -f /usr/share/keyrings/debsuryorg-archive-keyring.gpg ]]; then
+            rm -f /tmp/debsuryorg-archive-keyring.deb
+            echo "deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ ${code} main" > /etc/apt/sources.list.d/sury-php.list
+        else
+            rm -f /tmp/debsuryorg-archive-keyring.deb
+            curl -fsSL https://packages.sury.org/php/apt.gpg | gpg --dearmor --yes -o /usr/share/keyrings/sury-php.gpg 2>/dev/null || true
+            echo "deb [signed-by=/usr/share/keyrings/sury-php.gpg] https://packages.sury.org/php/ ${code} main" > /etc/apt/sources.list.d/sury-php.list
+        fi
     fi
 
     apt-get update -qq || return 1
@@ -705,10 +709,10 @@ install_ptero_repos_pkgs() {
         "php${PHP_VERSION}" "php${PHP_VERSION}-cli" "php${PHP_VERSION}-fpm" "php${PHP_VERSION}-common" \
         "php${PHP_VERSION}-mysql" "php${PHP_VERSION}-mbstring" "php${PHP_VERSION}-bcmath" \
         "php${PHP_VERSION}-xml" "php${PHP_VERSION}-zip" "php${PHP_VERSION}-curl" \
-        "php${PHP_VERSION}-gd" "php${PHP_VERSION}-tokenizer" "php${PHP_VERSION}-ctype" \
-        "php${PHP_VERSION}-intl" \
+        "php${PHP_VERSION}-gd" "php${PHP_VERSION}-intl" \
         mariadb-server nginx redis-server certbot python3-certbot-nginx || return 1
 
+    update-alternatives --set php "/usr/bin/php${PHP_VERSION}" >/dev/null 2>&1 || true
     systemctl enable --now mariadb 2>/dev/null || systemctl enable --now mysql 2>/dev/null || true
     systemctl enable --now redis-server 2>/dev/null || systemctl enable --now redis 2>/dev/null || true
     systemctl enable --now "php${PHP_VERSION}-fpm" nginx cron 2>/dev/null || true
@@ -892,10 +896,10 @@ EOF
     fi
 
     if [[ "$SSL_TYPE" == "0" ]]; then
-        run_step 6 6 "Configuring Nginx (HTTP) & admin user" bash -c "true"
+        run_step 6 6 "Configuring Nginx (HTTP) & admin user" true
         write_panel_nginx_conf "$DOMAIN" "http" >/dev/null 2>&1 || status_msg "WARN" "Check Nginx config with 'nginx -t'."
     else
-        run_step 6 6 "Configuring Nginx (HTTPS) & admin user" bash -c "true"
+        run_step 6 6 "Configuring Nginx (HTTPS) & admin user" true
         write_panel_nginx_conf "$DOMAIN" "ssl" "$cert_full" "$cert_key" >/dev/null 2>&1 || status_msg "WARN" "Check Nginx config with 'nginx -t'."
     fi
 
@@ -1582,4 +1586,3 @@ while true; do
             ;;
     esac
 done
-
