@@ -146,6 +146,7 @@ run_step() {
     for ((i=0; i<filled; i++)); do fbar+="█"; done
     for ((i=0; i<empty; i++)); do ebar+="░"; done
 
+    : > "$TMP_LOG"
     "$@" > "$TMP_LOG" 2>&1 &
     local pid=$!
     local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
@@ -167,7 +168,11 @@ run_step() {
     else
         printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-36s${N}\n" "$percent" "$label (Failed)"
         echo -e "\n ${R}▸ Error Details:${N}"
-        tail -n 10 "$TMP_LOG" | sed "s/^/   /"
+        if [[ -s "$TMP_LOG" ]]; then
+            tail -n 18 "$TMP_LOG" | sed "s/^/   /"
+        else
+            echo "   Command exited with status ${rc} (no output captured)."
+        fi
         echo ""
         return "$rc"
     fi
@@ -332,6 +337,13 @@ configure_convoy_env() {
         fi
     fi
 
+    # Pre-generate APP_KEY directly on host so PHP containers boot ready immediately
+    if ! grep -qE "^APP_KEY=base64:.+" .env 2>/dev/null; then
+        local gen_key
+        gen_key="base64:$(openssl rand -base64 32)"
+        set_env_kv ".env" "APP_KEY" "$gen_key"
+    fi
+
     # Core required Convoy variables (APP_DOMAIN is required by Caddy in docker-compose)
     set_env_kv ".env" "APP_DOMAIN" "$APP_DOMAIN"
     set_env_kv ".env" "APP_URL" "$APP_URL"
@@ -339,6 +351,8 @@ configure_convoy_env() {
     set_env_kv ".env" "DB_ROOT_PASSWORD" "$DB_ROOT_PASS"
     grep -q "^MYSQL_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MYSQL_PASSWORD" "$DB_PASS"
     grep -q "^MYSQL_ROOT_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MYSQL_ROOT_PASSWORD" "$DB_ROOT_PASS"
+    grep -q "^MARIADB_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MARIADB_PASSWORD" "$DB_PASS"
+    grep -q "^MARIADB_ROOT_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MARIADB_ROOT_PASSWORD" "$DB_ROOT_PASS"
 
     # Auto-detect & populate any other required ${VAR:?...} entries in Compose file
     local cmp_file=""
@@ -365,17 +379,44 @@ configure_convoy_env() {
     return 0
 }
 
+# Probe running Compose services to find the exact container that has php + artisan
 detect_app_service() {
     cd "$PANEL_DIR" || return 1
-    local svcs candidate
+    local svcs svc
     svcs=$("${COMPOSE_CMD[@]}" config --services 2>/dev/null || true)
-    for candidate in workspace app php convoy panel php-fpm; do
-        if grep -qx "$candidate" <<< "$svcs"; then
-            echo "$candidate"
+
+    # 1. Check common Convoy PHP container names (including FrankenPHP 'web')
+    for svc in workspace php app php-fpm convoy panel web worker; do
+        if grep -qx "$svc" <<< "$svcs"; then
+            if "${COMPOSE_CMD[@]}" exec -T "$svc" sh -c 'command -v php >/dev/null 2>&1 && ( [ -f artisan ] || [ -f /var/www/html/artisan ] || [ -f /app/artisan ] )' >/dev/null 2>&1; then
+                echo "$svc"
+                return 0
+            fi
+        fi
+    done
+
+    # 2. Fallback: scan every service in Compose file
+    for svc in $svcs; do
+        if "${COMPOSE_CMD[@]}" exec -T "$svc" sh -c 'command -v php >/dev/null 2>&1 && ( [ -f artisan ] || [ -f /var/www/html/artisan ] || [ -f /app/artisan ] )' >/dev/null 2>&1; then
+            echo "$svc"
             return 0
         fi
     done
-    grep -Evx 'web|caddy|nginx|mysql|mariadb|db|database|redis|postgres|postgresql' <<< "$svcs" | head -n 1
+
+    return 1
+}
+
+detect_artisan_path() {
+    local app_svc="$1"
+    if "${COMPOSE_CMD[@]}" exec -T "$app_svc" test -f artisan >/dev/null 2>&1; then
+        echo "artisan"
+    elif "${COMPOSE_CMD[@]}" exec -T "$app_svc" test -f /var/www/html/artisan >/dev/null 2>&1; then
+        echo "/var/www/html/artisan"
+    elif "${COMPOSE_CMD[@]}" exec -T "$app_svc" test -f /app/artisan >/dev/null 2>&1; then
+        echo "/app/artisan"
+    else
+        echo "artisan"
+    fi
 }
 
 start_convoy_containers() {
@@ -386,35 +427,52 @@ start_convoy_containers() {
 
 init_convoy_artisan() {
     cd "$PANEL_DIR" || return 1
-    detect_compose_cmd || return 1
-    local app_svc
-    app_svc=$(detect_app_service)
-    [[ -z "$app_svc" ]] && { echo "Could not detect Convoy PHP service in docker-compose." >&2; return 1; }
+    detect_compose_cmd || { echo "Docker Compose command not found."; return 1; }
 
-    # Generate APP_KEY if empty
-    if ! grep -qE "^APP_KEY=base64:.+" .env 2>/dev/null; then
-        "${COMPOSE_CMD[@]}" exec -T "$app_svc" php artisan key:generate --force || return 1
+    # Wait up to 30s for the PHP container to finish starting
+    local app_svc="" wait_try=1
+    while ((wait_try <= 10)); do
+        app_svc=$(detect_app_service)
+        [[ -n "$app_svc" ]] && break
+        sleep 3
+        ((wait_try++))
+    done
+
+    if [[ -z "$app_svc" ]]; then
+        echo "Could not find a running PHP/Artisan container in ${PANEL_DIR}."
+        echo "--- Container Status ---"
+        "${COMPOSE_CMD[@]}" ps 2>&1 || true
+        echo "--- Recent Logs ---"
+        "${COMPOSE_CMD[@]}" logs --tail=12 2>&1 || true
+        return 1
     fi
 
+    local art_path
+    art_path=$(detect_artisan_path "$app_svc")
+
     # Wait for database container to accept migrations (up to 60s)
-    local attempt=1
+    local attempt=1 mig_out=""
     while ((attempt <= 20)); do
-        if "${COMPOSE_CMD[@]}" exec -T "$app_svc" php artisan migrate --seed --force; then
-            "${COMPOSE_CMD[@]}" exec -T "$app_svc" php artisan optimize:clear >/dev/null 2>&1 || true
+        if mig_out=$("${COMPOSE_CMD[@]}" exec -T "$app_svc" php "$art_path" migrate --seed --force 2>&1); then
+            "${COMPOSE_CMD[@]}" exec -T "$app_svc" php "$art_path" optimize:clear >/dev/null 2>&1 || true
             return 0
         fi
         sleep 3
         ((attempt++))
     done
 
-    echo "Database migration timed out after waiting for DB container." >&2
+    echo "Migration failed in service '${app_svc}' (php ${art_path}):"
+    [[ -n "$mig_out" ]] && echo "$mig_out"
+    echo "--- Container Status ---"
+    "${COMPOSE_CMD[@]}" ps 2>&1 || true
     return 1
 }
 
 detect_user_make_cmd() {
     local app_svc="$1"
+    local art_path="$2"
     local list_out cmd
-    list_out=$("${COMPOSE_CMD[@]}" exec -T "$app_svc" php artisan list 2>/dev/null || true)
+    list_out=$("${COMPOSE_CMD[@]}" exec -T "$app_svc" php "$art_path" list 2>/dev/null || true)
     for cmd in "c:user:make" "convoy:user:make" "p:user:make" "user:make"; do
         if grep -q "$cmd" <<< "$list_out"; then
             echo "$cmd"
@@ -503,18 +561,19 @@ install_convoy() {
 
     print_section "03" "CONTAINERS, KEYGEN & MIGRATIONS"
     run_step 5 $TOTAL "Starting Docker containers" start_convoy_containers || return 1
-    run_step 6 $TOTAL "Generating key & migrating DB" init_convoy_artisan || return 1
+    run_step 6 $TOTAL "Running DB migrations & cache" init_convoy_artisan || return 1
 
     # Interactive Admin Account Setup
     print_section "04" "CREATE CONVOY ADMIN ACCOUNT"
     cd "$PANEL_DIR" || return 1
     detect_compose_cmd || return 1
-    local app_svc user_cmd
+    local app_svc art_path user_cmd
     app_svc=$(detect_app_service)
-    user_cmd=$(detect_user_make_cmd "$app_svc")
+    art_path=$(detect_artisan_path "$app_svc")
+    user_cmd=$(detect_user_make_cmd "$app_svc" "$art_path")
 
-    echo -e " ${C}▸${N} ${W}Launching ${BOLD}php artisan ${user_cmd}${N}${W} inside container (${app_svc})...${N}\n"
-    "${COMPOSE_CMD[@]}" exec "$app_svc" php artisan "$user_cmd"
+    echo -e " ${C}▸${N} ${W}Launching ${BOLD}php ${art_path} ${user_cmd}${N}${W} inside container (${app_svc})...${N}\n"
+    "${COMPOSE_CMD[@]}" exec "$app_svc" php "$art_path" "$user_cmd"
 
     # Save Credentials
     cat <<EOF > "$CRED_FILE"
@@ -586,12 +645,17 @@ create_admin_user() {
     cd "$PANEL_DIR" || return 1
     detect_compose_cmd || { echo -e " ${R}✕ Docker Compose not found.${N}"; return 1; }
 
-    local app_svc user_cmd
+    local app_svc art_path user_cmd
     app_svc=$(detect_app_service)
-    user_cmd=$(detect_user_make_cmd "$app_svc")
+    if [[ -z "$app_svc" ]]; then
+        echo -e " ${R}✕ No running PHP container found. Try Option [4] Restart first.${N}"
+        return 1
+    fi
+    art_path=$(detect_artisan_path "$app_svc")
+    user_cmd=$(detect_user_make_cmd "$app_svc" "$art_path")
 
-    echo -e " ${C}▸${N} ${W}Running ${BOLD}php artisan ${user_cmd}${N}${W} inside container (${app_svc})...${N}\n"
-    "${COMPOSE_CMD[@]}" exec "$app_svc" php artisan "$user_cmd"
+    echo -e " ${C}▸${N} ${W}Running ${BOLD}php ${art_path} ${user_cmd}${N}${W} inside container (${app_svc})...${N}\n"
+    "${COMPOSE_CMD[@]}" exec "$app_svc" php "$art_path" "$user_cmd"
 }
 
 # ==========================================================
