@@ -10,7 +10,7 @@ cleanup() {
 trap 'cleanup; echo ""; exit 130' INT TERM
 trap 'cleanup' EXIT
 
-# Neon Cyber Color Palette
+# Neon Cyber Color Palette (SPARK TECH | SKA)
 M="\e[95m"          # Neon Magenta
 C="\e[96m"          # Electric Cyan
 B="\e[94m"          # Neon Blue
@@ -23,38 +23,42 @@ V="\e[38;5;141m"    # Neon Violet
 BOLD="\e[1m"
 N="\e[0m"
 
-# Exact 65-char Inner Box Width
-HR=$(printf '═%.0s' {1..65})
-THIN=$(printf '─%.0s' {1..65})
+# Exact 75-char Inner Box Width
+HR=$(printf '═%.0s' {1..75})
+THIN=$(printf '─%.0s' {1..75})
 
 box_empty() {
     local col="${1:-$C}"
-    printf " ${col}║${N}%65s${col}║${N}\n" ""
+    printf " ${col}║${N}%75s${col}║${N}\n" ""
+}
+
+ascii_clean() {
+    printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
 }
 
 # Detect System Telemetry
-SYS_HOST=$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo "server")
-RAW_ARCH=$(uname -m)
+SYS_HOST=$(ascii_clean "$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo 'server')")
+RAW_ARCH=$(ascii_clean "$(uname -m)")
 if [[ "$RAW_ARCH" == "x86_64" ]]; then
     ARCH="amd64"
 else
     ARCH="arm64"
 fi
 
-# Banner (SPARK TECH | SKA)
+# Banner (PTERO V1 WINGS — Exact 75-char inner width)
 show_banner() {
     clear
     printf "\e[?25l"
     echo ""
     local lines=(
         " ${M}╔${HR}╗${N}"
-        " ${M}║                                                                 ║${N}"
-        " ${M}║  ${C}${BOLD}█▀▀╗ █▀█╗ ▄▀█╗ █▀█╗ █▄▀╗${N}  ${W}${BOLD}▀█▀╗ █▀▀╗ █▀▀╗ █ █╗${N}  ${M}${BOLD}█▀▀╗ █▄▀╗ ▄▀█╗${N}  ${M}║${N}"
-        " ${M}║  ${V}${BOLD}▀▀█║ █▀▀╝ █▀█║ █▀▄║ █▀▄║${N}  ${C}${BOLD} █╔╝ █▀▀║ █╔═╝ █▀█║${N}  ${V}${BOLD}▀▀█║ █▀▄║ █▀█║${N}  ${M}║${N}"
-        " ${M}║  ${B}${BOLD}▀▀▀╝ ▀╝   ▀ ▀╝ ▀ ▀╝ ▀ ▀╝${N}  ${D}${BOLD} ▀╝  ▀▀▀╝ ▀▀▀╝ ▀ ▀╝${N}  ${B}${BOLD}▀▀▀╝ ▀ ▀╝ ▀ ▀╝${N}  ${M}║${N}"
-        " ${M}║                                                                 ║${N}"
+        " ${M}║                                                                           ║${N}"
+        " ${M}║      ${C}${BOLD}█▀█╗ ▀█▀╗ █▀▀╗ █▀█╗ █▀█╗${N}  ${W}${BOLD}█ █╗ ▄█╗ ${N}  ${M}${BOLD}█   █╗ █╗ █▄ █╗ █▀▀▀╗ █▀▀╗${N}      ${M}║${N}"
+        " ${M}║      ${V}${BOLD}█▀▀╝  █╔╝ █▀▀╗ █▀▄╝ █ █║${N}  ${C}${BOLD}█ █║  █║ ${N}  ${V}${BOLD}█ █ █║ █║ █ ▀█║ █ ▀█║ ▀▀█║${N}      ${M}║${N}"
+        " ${M}║      ${B}${BOLD}▀╝    ▀╝  ▀▀▀╝ ▀ ▀╝ ▀▀▀╝${N}  ${D}${BOLD}▀▄▀╝ ▀▀▀╝${N}  ${B}${BOLD}▀▄▀▄▀╝ ▀╝ ▀  ▀╝ ▀▀▀▀╝ ▀▀▀╝${N}      ${M}║${N}"
+        " ${M}║                                                                           ║${N}"
         " ${M}╠${HR}╣${N}"
-        " ${M}║     ${C}✦${W}${BOLD}  SPARK TECH | SKA  ${M}•${W}  PTERODACTYL WINGS INSTALLER  ${C}✦${N}      ${M}║${N}"
+        " ${M}║    ${C}✦${W}${BOLD}  PTERO V1 WINGS  ${M}|${W}  PTERODACTYL INSTALLER  ${M}|${W}  SPARK TECH | SKA  ${C}✦${N}    ${M}║${N}"
         " ${M}╠${HR}╣${N}"
     )
 
@@ -62,18 +66,19 @@ show_banner() {
         echo -e "$line"
         sleep 0.04
     done
-    printf " ${M}║${N}  ${G}● ONLINE${N}  ${D}│${N}  ${D}HOST: ${W}%-14.14s${N}  ${D}│${N}  ${D}ARCH: ${C}%-17.17s${N}  ${M}║${N}\n" "$SYS_HOST" "$ARCH ($RAW_ARCH)"
+    printf " ${M}║${N}  ${G}● ONLINE${N}   ${D}│${N}   ${D}HOST: ${W}%-18.18s${N}   ${D}│${N}   ${D}ARCH: ${C}%-19.19s${N}  ${M}║${N}\n" "$SYS_HOST" "$ARCH ($RAW_ARCH)"
     echo -e " ${M}╚${HR}╝${N}\n"
     printf "\e[?25h"
 }
 
-# Section Divider Header
+# Section Divider Header (Exact 75-char inner width)
 print_section() {
     local step_num="$1"
-    local title="$2"
+    local title
+    title=$(ascii_clean "$2")
     echo ""
     echo -e " ${C}╔${HR}╗${N}"
-    printf " ${C}║${N}  ${M}◈${N}  ${C}${BOLD}%-7s${N}  ${D}»${N}  ${W}${BOLD}%-46s${N}  ${C}║${N}\n" "STEP $step_num" "$title"
+    printf " ${C}║${N}  ${M}◈${N}  ${C}${BOLD}%-7.7s${N}  ${D}»${N}  ${W}${BOLD}%-56.56s${N}  ${C}║${N}\n" "STEP $step_num" "$title"
     echo -e " ${C}╚${HR}╝${N}"
 }
 
@@ -84,7 +89,7 @@ run_step() {
     local label=$3
     shift 3
 
-    local width=20
+    local width=24
     local percent=$((current * 100 / total))
     local filled=$((width * current / total))
     local empty=$((width - filled))
@@ -101,7 +106,7 @@ run_step() {
 
     printf "\e[?25l"
     while kill -0 "$pid" 2>/dev/null; do
-        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-31s${N}" "$percent" "$label..."
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-36s${N}" "$percent" "$label..."
         idx=$(( (idx + 1) % ${#spin[@]} ))
         sleep 0.08
     done
@@ -110,9 +115,9 @@ run_step() {
     set -e
 
     if [[ $rc -eq 0 ]]; then
-        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-31s${N}\n" "$percent" "$label"
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-36s${N}\n" "$percent" "$label"
     else
-        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-31s${N}\n" "$percent" "$label (Failed)"
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-36s${N}\n" "$percent" "$label (Failed)"
         printf "\e[?25h"
         echo -e "\n ${R}▸ Error Details:${N}"
         tail -n 6 "$TMP_LOG" | sed "s/^/   /"
@@ -125,10 +130,10 @@ run_step() {
 # Show Banner
 show_banner
 
-# Root Permission Check
+# Root Permission Check (Exact 75-char inner width)
 if [[ "$EUID" -ne 0 ]]; then
     echo -e " ${R}╔${HR}╗${N}"
-    printf " ${R}║${N}  ${R}${BOLD}✕ ACCESS DENIED${N}  ${D}│${N}  ${W}%-41s${N}  ${R}║${N}\n" "Please run this installer as root (sudo)"
+    printf " ${R}║${N}  ${R}${BOLD}✕ ACCESS DENIED${N}  ${D}│${N}  ${W}%-51.51s${N}  ${R}║${N}\n" "Please run this installer as root (sudo)"
     echo -e " ${R}╚${HR}╝${N}\n"
     exit 1
 fi
@@ -154,7 +159,7 @@ GRUB_FILE="/etc/default/grub"
 if [[ -f "$GRUB_FILE" ]]; then
     run_step 3 $TOTAL_STEPS "Configuring GRUB swapaccount" bash -c 'sed -i '\''s/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="swapaccount=1"/'\'' /etc/default/grub && (command -v update-grub >/dev/null 2>&1 && update-grub || true)'
 else
-    printf " ${Y}○ ${C}[${Y}█████${D}░░░░░░░░░░░░░░░${C}] ${Y} 25%% ${D}│ ${D}%-31s${N}\n" "GRUB not present (Skipped)"
+    printf " ${Y}○ ${C}[${Y}██████${D}░░░░░░░░░░░░░░░░░░${C}] ${Y} 25%% ${D}│ ${D}%-36s${N}\n" "GRUB not present (Skipped)"
 fi
 
 # ------------------------
@@ -210,13 +215,13 @@ M="\e[95m"; C="\e[96m"; G="\e[92m"; W="\e[97m"; D="\e[90m"; B="\e[1m"; N="\e[0m"
 HR=$(printf "═%.0s" {1..58})
 echo ""
 echo -e " ${C}╔${HR}╗${N}"
-printf " ${C}║${N}  ${M}✦${N} ${W}${B}%-16s${N}  ${D}»${N}  ${C}${B}%-31s${N}  ${C}║${N}\n" "SPARK TECH | SKA" "WINGS HELPER COMMANDS"
+printf " ${C}║${N}  ${M}✦${N} ${W}${B}%-16.16s${N}  ${D}»${N}  ${C}${B}%-31.31s${N}  ${C}║${N}\n" "PTERO V1 WINGS" "WINGS HELPER COMMANDS"
 echo -e " ${C}╠${HR}╣${N}"
-printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "start"   "sudo systemctl start wings"
-printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "stop"    "sudo systemctl stop wings"
-printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "status"  "sudo systemctl status wings"
-printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "restart" "sudo systemctl restart wings"
-printf " ${C}║${N}  ${G}▸${N} ${W}%-8s${D}:${N} ${C}%-42s${N}  ${C}║${N}\n" "logs"    "sudo journalctl -u wings -f"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8.8s${D}:${N} ${C}%-42.42s${N}  ${C}║${N}\n" "start"   "sudo systemctl start wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8.8s${D}:${N} ${C}%-42.42s${N}  ${C}║${N}\n" "stop"    "sudo systemctl stop wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8.8s${D}:${N} ${C}%-42.42s${N}  ${C}║${N}\n" "status"  "sudo systemctl status wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8.8s${D}:${N} ${C}%-42.42s${N}  ${C}║${N}\n" "restart" "sudo systemctl restart wings"
+printf " ${C}║${N}  ${G}▸${N} ${W}%-8.8s${D}:${N} ${C}%-42.42s${N}  ${C}║${N}\n" "logs"    "sudo journalctl -u wings -f"
 echo -e " ${C}╚${HR}╝${N}"
 echo ""
 EOF'
@@ -334,19 +339,19 @@ echo -e " ${G}✓ ${W}Saved ${C}/etc/pterodactyl/config.yml${N}"
 # Start / Restart Wings Service
 systemctl restart wings > /dev/null 2>&1 || systemctl start wings > /dev/null 2>&1 || true
 sleep 1
-FINAL_STATE=$(systemctl is-active wings 2>/dev/null || echo "inactive")
+FINAL_STATE=$(ascii_clean "$(systemctl is-active wings 2>/dev/null || echo 'inactive')")
 
 # ------------------------
-# Complete Summary Card
+# Complete Summary Card (Exact 75-char inner width)
 # ------------------------
 echo ""
 echo -e " ${G}╔${HR}╗${N}"
-printf " ${G}║${N}  ${G}${BOLD}✓  %-38s${N}${M}${BOLD}%20s${N}  ${G}║${N}\n" "WINGS SETUP COMPLETE" "SPARK TECH | SKA"
+printf " ${G}║${N}  ${G}${BOLD}✓  %-45.45s${N}${M}${BOLD}%23.23s${N}  ${G}║${N}\n" "PTERO V1 WINGS SETUP COMPLETE" "SPARK TECH | SKA"
 echo -e " ${G}╠${HR}╣${N}"
 box_empty "$G"
-printf " ${G}║${N}  ${C}▸${N} ${D}Wings Status :${N} ${W}${BOLD}%-44s${N}  ${G}║${N}\n" "$FINAL_STATE"
-printf " ${G}║${N}  ${C}▸${N} ${D}Config File  :${N} ${C}%-44s${N}  ${G}║${N}\n" "/etc/pterodactyl/config.yml"
-printf " ${G}║${N}  ${C}▸${N} ${D}SSL Certs    :${N} ${C}%-44s${N}  ${G}║${N}\n" "/etc/certs/wing/"
-printf " ${G}║${N}  ${C}▸${N} ${D}Helper Menu  :${N} ${W}%-44s${N}  ${G}║${N}\n" "wing"
+printf " ${G}║${N}  ${C}▸${N} ${D}Wings Status :${N} ${W}${BOLD}%-54.54s${N}  ${G}║${N}\n" "$FINAL_STATE"
+printf " ${G}║${N}  ${C}▸${N} ${D}Config File  :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "/etc/pterodactyl/config.yml"
+printf " ${G}║${N}  ${C}▸${N} ${D}SSL Certs    :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "/etc/certs/wing/"
+printf " ${G}║${N}  ${C}▸${N} ${D}Helper Menu  :${N} ${W}%-54.54s${N}  ${G}║${N}\n" "wing"
 box_empty "$G"
 echo -e " ${G}╚${HR}╝${N}\n"
