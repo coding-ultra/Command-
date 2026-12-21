@@ -12,25 +12,23 @@ trap 'cleanup; echo ""; exit 0' INT TERM
 trap 'cleanup' EXIT
 
 # Neon Cyber Color Palette (SPARK TECH | SKA)
-M="\e[95m"          # Neon Magenta
-C="\e[96m"          # Electric Cyan
-B="\e[94m"          # Neon Blue
-G="\e[92m"          # Neon Green
-Y="\e[93m"          # Bright Yellow
-R="\e[91m"          # Bright Red
-W="\e[97m"          # Pure White
-D="\e[90m"          # Dim Gray
-V="\e[38;5;141m"    # Neon Violet
+M="\e[95m"
+C="\e[96m"
+B="\e[94m"
+G="\e[92m"
+Y="\e[93m"
+R="\e[91m"
+W="\e[97m"
+D="\e[90m"
+V="\e[38;5;141m"
 BOLD="\e[1m"
 N="\e[0m"
 
-# Exact 75-char Inner Box Width
 BOX_W=75
 HR=$(printf '═%.0s' $(seq 1 "$BOX_W"))
 THIN=$(printf '─%.0s' $(seq 1 71))
 LINE=$(printf '─%.0s' $(seq 1 "$BOX_W"))
 
-# Global Configuration
 TOKEN_FILE="/root/proxmox_convoy_token.txt"
 OS_ID=""
 OS_VER=""
@@ -40,11 +38,9 @@ SYS_RAM=""
 SYS_IP=""
 SYS_NODE=""
 
-# Template Scanner Arrays
 TPL_IDS=()
 TPL_NAMES=()
 
-# Cloud-Init Image URLs
 IMG_UBU22="https://cloud-images.ubuntu.com/jammy/current/jammy-server-cloudimg-amd64.img"
 IMG_UBU24="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
 IMG_DEB12="https://cloud.debian.org/images/cloud/bookworm/latest/debian-12-generic-amd64.qcow2"
@@ -54,7 +50,6 @@ ascii_clean() {
     printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
 }
 
-# Exact UTF-8 visual width box row (zero border drift)
 box_row() {
     local col="$1"
     local content="$2"
@@ -72,7 +67,6 @@ box_empty() {
     printf " ${col}║${N}%*s${col}║${N}\n" "$BOX_W" ""
 }
 
-# Root Verification
 check_root() {
     if [[ "$EUID" -ne 0 ]]; then
         echo ""
@@ -83,7 +77,6 @@ check_root() {
     fi
 }
 
-# Live System Telemetry
 get_sys_info() {
     if [[ -z "$SYS_IP" ]]; then
         SYS_IP=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')
@@ -113,7 +106,6 @@ get_sys_info() {
     SYS_RAM="${SYS_RAM:0:12}"
 }
 
-# Typing Effect
 type_text() {
     local text="$1"
     local delay="${2:-0.015}"
@@ -123,7 +115,6 @@ type_text() {
     done
 }
 
-# Animated Module Transition
 transition_anim() {
     local label="$1"
     local frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
@@ -139,7 +130,6 @@ transition_anim() {
     printf "\e[?25h"
 }
 
-# Live Spinner + Progress Bar Runner
 run_step() {
     local current=$1
     local total=$2
@@ -191,7 +181,6 @@ print_section() {
     echo -e " ${D}${LINE}${N}"
 }
 
-# Startup Splash Animation (PROXMOX VE Logo — Exact 75-char inner box)
 startup_animation() {
     clear
     printf "\e[?25l"
@@ -223,7 +212,6 @@ startup_animation() {
     printf "\e[?25h"
 }
 
-# Main Header Banner + Live Telemetry
 show_header() {
     clear
     get_sys_info
@@ -239,7 +227,6 @@ show_header() {
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
-# Main Menu
 show_menu() {
     echo -e " ${C}╔${HR}╗${N}"
     box_row "$C" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'PROXMOX VE & CONVOY NODE MANAGER')${N}${D}$(printf '%24.24s' '[ SPARK TECH | SKA ]')${N}"
@@ -257,7 +244,6 @@ show_menu() {
     echo -e " ${C}╚${HR}╝${N}\n"
 }
 
-# Sub-page Breadcrumb Header
 show_sub_header() {
     local title
     title=$(ascii_clean "$1")
@@ -269,9 +255,6 @@ show_sub_header() {
     echo -e " ${border_col}╚${HR}╝${N}\n"
 }
 
-# ==========================================================
-# OPTION [1]: INSTALL PROXMOX VE (ON DEBIAN 12 / 13)
-# ==========================================================
 configure_pve_hosts() {
     local fqdn="$1"
     local short_name="${fqdn%%.*}"
@@ -386,9 +369,6 @@ install_proxmox_ve() {
     [[ "$do_reboot" =~ ^[Yy]$ ]] && reboot
 }
 
-# ==========================================================
-# OPTION [2]: POST-INSTALL FIX (NO-SUB REPO & REMOVE NAG)
-# ==========================================================
 apply_pve_post_fix() {
     local code="${OS_CODENAME:-bookworm}"
 
@@ -434,9 +414,6 @@ post_install_fix() {
     echo -e "\n ${G}${BOLD}✓ POST-INSTALL COMPLETE${N} ${D}│${N} ${W}Clear browser cache (Ctrl+Shift+R) on Proxmox UI.${N}"
 }
 
-# ==========================================================
-# OPTION [3]: AUTO-GENERATE CONVOY API TOKEN
-# ==========================================================
 create_convoy_token() {
     show_sub_header "AUTO-CREATE CONVOY API TOKEN" "$C"
     get_sys_info
@@ -525,9 +502,6 @@ EOF
     fi
 }
 
-# ==========================================================
-# OPTION [4]: CLOUD-INIT OS TEMPLATE BUILDER
-# ==========================================================
 create_single_template() {
     local vmid="$1"
     local name="$2"
@@ -654,9 +628,6 @@ build_os_templates() {
     echo -e " ${G}╚${HR}╝${N}"
 }
 
-# ==========================================================
-# OPTION [5]: NODE, STORAGE & VM DIAGNOSTICS
-# ==========================================================
 show_node_info() {
     show_sub_header "PROXMOX NODE, STORAGE & VM INFO" "$B"
     get_sys_info
@@ -687,7 +658,7 @@ show_node_info() {
 }
 
 # ==========================================================
-# OPTION [6]: UNINSTALL HELPERS & 3 SUB-OPTIONS
+# OPTION [6]: UNINSTALL HELPERS (INITRAMFS HOOK FIX INCLUDED)
 # ==========================================================
 destroy_vm_safe() {
     local vmid="$1"
@@ -715,6 +686,10 @@ scan_os_templates() {
 
 ensure_debian_kernel() {
     export DEBIAN_FRONTEND=noninteractive
+    rm -f /etc/initramfs/post-update.d/proxmox-boot-sync \
+          /etc/kernel/postinst.d/zz-proxmox-boot \
+          /etc/kernel/postrm.d/zz-proxmox-boot
+    dpkg --configure -a >/dev/null 2>&1 || true
     apt-get update -y || true
     apt-get install -y linux-image-amd64 || return 1
 }
@@ -752,16 +727,23 @@ purge_proxmox_only() {
         systemctl disable "$svc" 2>/dev/null || true
     done
 
+    # Remove stale Proxmox boot/initramfs hooks BEFORE purging to prevent initramfs-tools exit 127
+    rm -f /etc/initramfs/post-update.d/proxmox-boot-sync \
+          /etc/kernel/postinst.d/zz-proxmox-boot \
+          /etc/kernel/postrm.d/zz-proxmox-boot
+
     local pkgs=()
     mapfile -t pkgs < <(dpkg-query -W -f='${Package}\n' 'proxmox-*' 'pve-*' 'qemu-server' 'libpve-*' 'corosync' 'lxc-pve' 'novnc-pve' 'spiceterm' 'vncterm' 2>/dev/null | sort -u)
     if ((${#pkgs[@]} > 0)); then
-        apt-get purge -y "${pkgs[@]}" || apt-get purge -y proxmox-ve pve-manager pve-cluster || {
-            rm -f /please-remove-proxmox-ve
-            return 1
-        }
+        apt-get purge -y "${pkgs[@]}" || apt-get purge -y proxmox-ve pve-manager pve-cluster || true
     fi
 
-    rm -f /please-remove-proxmox-ve
+    # Clean hooks again in case dpkg recreated them, then repair initramfs & GRUB
+    rm -f /please-remove-proxmox-ve \
+          /etc/initramfs/post-update.d/proxmox-boot-sync \
+          /etc/kernel/postinst.d/zz-proxmox-boot \
+          /etc/kernel/postrm.d/zz-proxmox-boot
+
     rm -f /etc/apt/sources.list.d/pve-install-repo.list \
           /etc/apt/sources.list.d/pve-no-subscription.list \
           /etc/apt/sources.list.d/pve-enterprise.list \
@@ -775,12 +757,14 @@ purge_proxmox_only() {
     rm -rf /etc/pve /var/lib/pve-cluster /var/lib/pve-manager /var/log/pve /var/log/pveproxy /etc/corosync "$TOKEN_FILE"
     [[ "$wipe_vz" -eq 1 ]] && rm -rf /var/lib/vz
 
+    dpkg --configure -a || return 1
+    apt-get -f install -y || true
     apt-get autoremove -y --purge || true
     apt-get update -y || true
-    update-grub >/dev/null 2>&1 || true
+    update-initramfs -u || true
+    update-grub || return 1
 }
 
-# --- SUB-OPTION [1]: UNINSTALL ONLY PROXMOX VE ---
 uninstall_only_proxmox() {
     show_sub_header "UNINSTALL ONLY PROXMOX VE" "$Y"
 
@@ -792,7 +776,7 @@ uninstall_only_proxmox() {
     echo -e " ${Y}${BOLD}◈ UNINSTALL ONLY PROXMOX VE${N}"
     echo -e " ${D}${LINE}${N}"
     echo -e " ${W}▸ Installs standard Debian kernel (linux-image-amd64) safely first${N}"
-    echo -e " ${W}▸ Removes Proxmox VE packages, services, repos & /etc/pve configs${N}"
+    echo -e " ${W}▸ Removes Proxmox VE packages, boot hooks, services & /etc/pve${N}"
     echo -e " ${W}▸ Does NOT destroy /var/lib/vz or raw VM/template disk volumes${N}\n"
 
     echo -ne " ${R}▸ ${W}Confirm uninstall ONLY Proxmox VE? ${D}(y/N)${W}: ${R}"
@@ -817,7 +801,6 @@ uninstall_only_proxmox() {
     [[ "$do_reboot" =~ ^[Yy]$ ]] && reboot
 }
 
-# --- SUB-OPTION [2]: UNINSTALL ONLY OS TEMPLATE(S) WITH SELECTOR ---
 uninstall_only_templates() {
     show_sub_header "UNINSTALL ONLY OS TEMPLATE(S)" "$V"
 
@@ -929,7 +912,6 @@ uninstall_only_templates() {
     echo -e " ${G}${BOLD}✓ TEMPLATE CLEANUP COMPLETE${N} ${D}│${N} ${W}Cleaned by ${M}${BOLD}SPARK TECH | SKA${N}"
 }
 
-# --- SUB-OPTION [3]: UNINSTALL ALL (TEMPLATES + VMs + PROXMOX) ---
 uninstall_all_proxmox() {
     show_sub_header "UNINSTALL ALL (PROXMOX + TEMPLATES + VMs)" "$R"
 
@@ -951,7 +933,7 @@ uninstall_all_proxmox() {
     run_step 1 4 "Destroying all OS templates, VMs & LXC" purge_all_vms_and_templates || true
     run_step 2 4 "Removing Convoy API tokens" bash -c 'pveum user token remove root@pam convoy >/dev/null 2>&1 || true; rm -f /root/proxmox_convoy_token.txt'
     run_step 3 4 "Ensuring standard Debian kernel" ensure_debian_kernel || return 1
-    run_step 4 4 "Purging Proxmox VE, configs & /var/lib/vz" purge_proxmox_only 1 || return 1
+    run_step 4 4 "Purging Proxmox VE, hooks & /var/lib/vz" purge_proxmox_only 1 || return 1
 
     echo ""
     echo -e " ${G}╔${HR}╗${N}"
@@ -966,7 +948,6 @@ uninstall_all_proxmox() {
     [[ "$do_reboot" =~ ^[Yy]$ ]] && reboot
 }
 
-# --- MAIN UNINSTALL SUB-MENU ---
 uninstall_menu() {
     while true; do
         show_sub_header "UNINSTALL MENU (PROXMOX / TEMPLATES / ALL)" "$R"
@@ -1018,7 +999,6 @@ uninstall_menu() {
     done
 }
 
-# Exit Animation
 exit_animation() {
     clear
     printf "\e[?25l"
@@ -1035,9 +1015,6 @@ exit_animation() {
     printf "\e[?25h"
 }
 
-# ==========================================================
-# INITIALIZE & MAIN LOOP
-# ==========================================================
 check_root
 startup_animation
 
