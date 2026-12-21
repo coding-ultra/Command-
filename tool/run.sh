@@ -3,9 +3,15 @@
 # Safe cursor restore & temp cleanup on exit / Ctrl+C
 TMP_SCRIPT="/tmp/.spark_tool_module_$$.sh"
 TMP_LOG="/tmp/.spark_tool_hub_$$.log"
+SSHX_PID=""
+SSHX_OUT=""
+
 cleanup() {
     printf "\e[?25h\e[0m"
-    rm -f "$TMP_SCRIPT" "$TMP_LOG"
+    if [[ -n "$SSHX_PID" ]] && kill -0 "$SSHX_PID" 2>/dev/null; then
+        kill -TERM "$SSHX_PID" 2>/dev/null || true
+    fi
+    rm -f "$TMP_SCRIPT" "$TMP_LOG" "$SSHX_OUT"
 }
 trap 'cleanup; echo ""; exit 0' INT TERM
 trap 'cleanup' EXIT
@@ -288,7 +294,7 @@ launch_module() {
 }
 
 # ==========================================================
-# OPTION [8]: SSHX COLLABORATIVE WEB TERMINAL (CLEAN UI)
+# OPTION [8]: SSHX COLLABORATIVE WEB TERMINAL (CLEAN UI + SAFE CTRL+C)
 # ==========================================================
 install_sshx_silent() {
     export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
@@ -331,29 +337,137 @@ run_sshx() {
     echo -e " ${G}╠${HR}╣${N}"
     printf " ${G}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${G}${BOLD}%-52.52s${N}  ${G}║${N}\n" "Username" "${cur_user}"
     printf " ${G}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${G}║${N}\n" "Host / Shell" "${HEADER_HOST} (${cur_shell})"
-    printf " ${G}║${N}  ${Y}▸${N} ${D}%-14.14s :${N} ${Y}%-52.52s${N}  ${G}║${N}\n" "Controls" "Press Ctrl+C anytime to stop & return to Hub"
+    printf " ${G}║${N}  ${Y}▸${N} ${D}%-14.14s :${N} ${Y}%-52.52s${N}  ${G}║${N}\n" "Controls" "Press [Ctrl+C] or [Q] to stop & return to Hub"
     echo -e " ${G}╚${HR}╝${N}\n"
 
-    # Silent binary setup with Neon Cyber animation (no raw curl/s3 logs)
+    # Override global INT trap so Ctrl+C stops SSHX cleanly instead of exiting Tool Hub
+    local sshx_stopped=0
+    trap 'sshx_stopped=1' INT
+
+    # Step 1: Silent binary setup with Neon Cyber animation
     run_step 1 2 "Preparing sshx binary (${cur_user})" install_sshx_silent || {
+        trap 'cleanup; echo ""; exit 0' INT TERM
         echo ""
         read -rp " Press Enter to return to Tool Hub..."
         return 1
     }
-    run_step 2 2 "Generating secure SSHX link" sleep 0.6
 
-    echo -e "\n ${D}${LINE}${N}"
+    if [[ "$sshx_stopped" -eq 1 ]]; then
+        trap 'cleanup; echo ""; exit 0' INT TERM
+        echo -e "\n ${Y}○ Cancelled. Returning to Tool Hub...${N}"
+        sleep 0.6
+        return 0
+    fi
 
-    # Run sshx cleanly in subshell so Ctrl+C returns to Tool Hub
-    (
-        trap 'exit 0' INT
-        export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
-        sshx
-    )
+    # Step 2: Launch sshx silently in background & capture live link
+    export PATH="/usr/local/bin:$HOME/.local/bin:$PATH"
+    SSHX_OUT="/tmp/.spark_sshx_out_$$.log"
+    : > "$SSHX_OUT"
+    sshx </dev/null >"$SSHX_OUT" 2>&1 &
+    SSHX_PID=$!
 
-    echo -e "\n ${D}${LINE}${N}"
-    echo -e " ${Y}○ SSHX session ended.${N}\n"
-    read -rp " Press Enter to return to Tool Hub..."
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local fbar="████████████████████████"
+    local idx=0
+    local waited=0
+    local sshx_url=""
+    local sshx_ver=""
+    local clean_out=""
+
+    printf "\e[?25l"
+    while kill -0 "$SSHX_PID" 2>/dev/null && [[ "$sshx_stopped" -eq 0 ]] && [[ $waited -lt 200 ]]; do
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${C}] ${Y}100%% ${D}│ ${W}%-36s${N}" "Generating secure SSHX link..."
+        clean_out=$(sed -r 's/\x1b\[[0-9;]*[a-zA-Z]//g' "$SSHX_OUT" 2>/dev/null | tr -d '\r')
+        sshx_url=$(printf '%s\n' "$clean_out" | grep -oE 'https://sshx\.io/s/[A-Za-z0-9#_=./-]+' | head -n 1)
+        if [[ -n "$sshx_url" ]]; then
+            sshx_ver=$(printf '%s\n' "$clean_out" | grep -oE 'sshx v[0-9]+\.[0-9]+\.[0-9]+' | head -n 1)
+            break
+        fi
+        idx=$(( (idx + 1) % ${#spin[@]} ))
+        waited=$((waited + 1))
+        sleep 0.1
+    done
+    printf "\e[?25h"
+
+    if [[ "$sshx_stopped" -eq 1 ]]; then
+        kill -TERM "$SSHX_PID" 2>/dev/null || true
+        wait "$SSHX_PID" 2>/dev/null || true
+        rm -f "$SSHX_OUT"
+        SSHX_PID=""
+        SSHX_OUT=""
+        trap 'cleanup; echo ""; exit 0' INT TERM
+        printf "\r\e[K ${Y}○ SSHX cancelled. Returning to Tool Hub...${N}\n"
+        sleep 0.6
+        return 0
+    fi
+
+    if [[ -z "$sshx_url" ]]; then
+        printf "\r ${R}✕ ${C}[${R}${fbar}${C}] ${R}100%% ${D}│ ${R}%-36s${N}\n" "Failed to generate SSHX link"
+        if [[ -s "$SSHX_OUT" ]]; then
+            echo -e "\n ${R}▸ Error Details:${N}"
+            tail -n 6 "$SSHX_OUT" | sed "s/^/   /"
+        fi
+        kill -TERM "$SSHX_PID" 2>/dev/null || true
+        wait "$SSHX_PID" 2>/dev/null || true
+        rm -f "$SSHX_OUT"
+        SSHX_PID=""
+        SSHX_OUT=""
+        trap 'cleanup; echo ""; exit 0' INT TERM
+        echo ""
+        read -rp " Press Enter to return to Tool Hub..."
+        return 1
+    fi
+
+    printf "\r ${G}✓ ${C}[${G}${fbar}${C}] ${G}100%% ${D}│ ${W}%-36s${N}\n\n" "Secure SSHX link ready"
+
+    sshx_url=$(ascii_clean "$sshx_url")
+    sshx_ver=$(ascii_clean "${sshx_ver:-sshx}")
+
+    # Display Neon Cyber SSHX Live Link Card (Exact 75-char inner width)
+    echo -e " ${C}╔${HR}╗${N}"
+    printf " ${C}║${N}  ${G}${BOLD}✓  %-45.45s${N}${M}${BOLD}%23.23s${N}  ${C}║${N}\n" "SSHX LIVE SESSION ACTIVE" "SPARK TECH | SKA"
+    echo -e " ${C}╠${HR}╣${N}"
+    box_empty "$C"
+    printf " ${C}║${N}  ${G}▸${N} ${D}%-14.14s :${N} ${G}${BOLD}● %-50.50s${N}  ${C}║${N}\n" "Status" "ONLINE & READY (${sshx_ver})"
+    printf " ${C}║${N}  ${C}▸${N} ${D}%-14.14s :${N} ${C}${BOLD}%-52.52s${N}  ${C}║${N}\n" "Browser Link" "${sshx_url}"
+    printf " ${C}║${N}  ${B}▸${N} ${D}%-14.14s :${N} ${W}%-52.52s${N}  ${C}║${N}\n" "Active Shell" "${cur_user}@${HEADER_HOST} (${cur_shell})"
+    box_empty "$C"
+    echo -e " ${C}╠${HR}╣${N}"
+    printf " ${C}║${N}  ${Y}▸${N} ${D}%-69.69s${N}  ${C}║${N}\n" "Open link in browser | Press [Ctrl+C] or [Q] to stop & return to Hub"
+    echo -e " ${C}╚${HR}╝${N}\n"
+
+    # Wait smoothly while SSHX stays live (Ctrl+C or Q stops SSHX & returns to Hub)
+    local p_idx=0
+    local key=""
+    printf "\e[?25l"
+    while kill -0 "$SSHX_PID" 2>/dev/null && [[ "$sshx_stopped" -eq 0 ]]; do
+        printf "\r ${G}${spin[$p_idx]} ${W}SSHX Tunnel Running ${D}│ ${Y}Press [Ctrl+C] or [Q] to stop & return...${N}"
+        p_idx=$(( (p_idx + 1) % ${#spin[@]} ))
+        if read -rsn1 -t 0.25 key 2>/dev/null; then
+            if [[ "$key" == "q" || "$key" == "Q" ]]; then
+                sshx_stopped=1
+                break
+            fi
+        fi
+    done
+    printf "\e[?25h"
+
+    # Stop SSHX daemon cleanly
+    if [[ -n "$SSHX_PID" ]] && kill -0 "$SSHX_PID" 2>/dev/null; then
+        kill -TERM "$SSHX_PID" 2>/dev/null || true
+        sleep 0.2
+        kill -KILL "$SSHX_PID" 2>/dev/null || true
+    fi
+    wait "$SSHX_PID" 2>/dev/null || true
+    rm -f "$SSHX_OUT"
+    SSHX_PID=""
+    SSHX_OUT=""
+
+    # Restore global INT/TERM trap for Main Tool Hub
+    trap 'cleanup; echo ""; exit 0' INT TERM
+
+    printf "\r\e[K ${G}✓ ${W}SSHX session stopped safely ${D}│ ${C}Returning to Tool Hub...${N}\n"
+    sleep 0.8
 }
 
 # ==========================================================
