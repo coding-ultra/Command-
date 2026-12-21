@@ -33,19 +33,27 @@ OS_ID=""
 OS_CODENAME=""
 OS_NAME="Linux"
 OS_MODE=""
+PANEL_DIR="/var/www/mythicaldash"
+CERT_DIR="/etc/certs/MythicalDash"
+NGINX_CONF="/etc/nginx/sites-available/MythicalDash.conf"
+CRED_FILE="/root/mythicaldash_v3_credentials.txt"
 DB_NAME="mythicaldash"
 DB_USER="mythicaldash"
-DB_PASS="1234"
+DB_PASS=""
 
 box_empty() {
     local col="${1:-$C}"
     printf " ${col}║${N}%75s${col}║${N}\n" ""
 }
 
+ascii_clean() {
+    printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
+}
+
 # Live System Telemetry
 get_sys_info() {
-    SYS_HOST=$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo "server")
-    SYS_RAM=$(free -h 2>/dev/null | awk '/^Mem:/ {print $3"/"$2}')
+    SYS_HOST=$(ascii_clean "$(hostname -s 2>/dev/null || hostname 2>/dev/null || echo 'server')")
+    SYS_RAM=$(ascii_clean "$(free -h 2>/dev/null | awk '/^Mem:/ {print $3"/"$2}')")
     [[ -z "$SYS_RAM" ]] && SYS_RAM="N/A"
 }
 
@@ -70,7 +78,7 @@ transition_anim() {
         printf "\r ${M}${frames[$idx]} ${C}%-50s${N}" "$label..."
         sleep 0.045
     done
-    printf "\r ${G}✓ ${W}${BOLD}%-50s${N}\n" "$label — Ready"
+    printf "\r ${G}✓ ${W}${BOLD}%-50s${N}\n" "$label - Ready"
     sleep 0.2
     printf "\e[?25h"
 }
@@ -184,26 +192,27 @@ show_header() {
 # Main Menu
 show_menu() {
     echo -e " ${C}╔${HR}╗${N}"
-    printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44s${N}${D}%24s${N}  ${C}║${N}\n" "DASHBOARD MANAGER" "[ SPARK TECH | SKA ]"
+    printf " ${C}║${N}  ${M}◈${N}  ${W}${BOLD}%-44.44s${N}${D}%24.24s${N}  ${C}║${N}\n" "DASHBOARD MANAGER (V3)" "[ SPARK TECH | SKA ]"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Install MythicalDash v3" "Ubuntu/Debian | PHP 8.3"
-    printf " ${C}║${N}  ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Update MythicalDash v3" "Pull Latest + Migrate"
-    printf " ${C}║${N}  ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Uninstall MythicalDash" "Remove Files, DB & Nginx"
+    printf " ${C}║${N}  ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Install MythicalDash v3" "Ubuntu/Debian | PHP 8.3"
+    printf " ${C}║${N}  ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Update MythicalDash v3" "Safe Backup + Migrate"
+    printf " ${C}║${N}  ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Uninstall MythicalDash" "Remove Files, DB & Nginx"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
-    printf " ${C}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-36s${N}${D}%28s${N}  ${C}║${N}\n" "Exit Dashboard Manager" "Close Session"
+    printf " ${C}║${N}  ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}%-36.36s${N}${D}%28.28s${N}  ${C}║${N}\n" "Exit Dashboard Manager" "Close Session"
     echo -e " ${C}╚${HR}╝${N}\n"
 }
 
 # Sub-page Breadcrumb Header
 show_sub_header() {
-    local title="$1"
+    local title
+    title=$(ascii_clean "$1")
     local border_col="${2:-$C}"
     clear
     echo ""
     echo -e " ${border_col}╔${HR}╗${N}"
-    printf " ${border_col}║${N}  ${M}✦${N} ${C}${BOLD}MYTHICAL DASH V3${N}  ${D}»${N}  ${W}${BOLD}%-48s${N}  ${border_col}║${N}\n" "$title"
+    printf " ${border_col}║${N}  ${M}✦${N} ${C}${BOLD}MYTHICAL DASH V3${N}  ${D}»${N}  ${W}${BOLD}%-48.48s${N}  ${border_col}║${N}\n" "$title"
     echo -e " ${border_col}╚${HR}╝${N}\n"
 }
 
@@ -304,9 +313,9 @@ update_system_packages() {
 # Step 2: OS-specific base utilities
 install_base_utilities() {
     if [[ "$OS_ID" == "ubuntu" ]]; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common curl ca-certificates gnupg lsb-release
+        DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common curl ca-certificates gnupg lsb-release openssl
     else
-        DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates gnupg lsb-release
+        DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates gnupg lsb-release openssl
     fi
 }
 
@@ -368,7 +377,22 @@ install_php_repo() {
     fi
 }
 
-# Setup MariaDB Database (Grants both 127.0.0.1 and localhost)
+# Step 4: Install full v3 stack + enable services
+install_stack_packages() {
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        php8.3 php8.3-{common,cli,gd,mysql,mbstring,bcmath,xml,fpm,curl,zip,intl} \
+        mariadb-server nginx redis-server tar unzip zip git dos2unix cron openssl || return 1
+
+    update-alternatives --set php /usr/bin/php8.3 >/dev/null 2>&1 || true
+
+    systemctl enable --now mariadb >/dev/null 2>&1 || systemctl enable --now mysql >/dev/null 2>&1 || true
+    systemctl enable --now redis-server >/dev/null 2>&1 || true
+    systemctl enable --now php8.3-fpm >/dev/null 2>&1 || true
+    systemctl enable --now nginx >/dev/null 2>&1 || true
+    systemctl enable --now cron >/dev/null 2>&1 || true
+}
+
+# Setup MariaDB Database (Grants both 127.0.0.1 and localhost + verifies login)
 setup_database() {
     systemctl enable --now mariadb 2>/dev/null || systemctl enable --now mysql 2>/dev/null
     local DB_CMD="mysql"
@@ -382,6 +406,9 @@ setup_database() {
     "$DB_CMD" -e "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'127.0.0.1' WITH GRANT OPTION;" || return 1
     "$DB_CMD" -e "GRANT ALL PRIVILEGES ON \`${DB_NAME}\`.* TO '${DB_USER}'@'localhost' WITH GRANT OPTION;" || return 1
     "$DB_CMD" -e "FLUSH PRIVILEGES;" || return 1
+
+    # Verify login works with created credentials
+    MYSQL_PWD="$DB_PASS" "$DB_CMD" -h 127.0.0.1 -u "$DB_USER" -e "USE \`${DB_NAME}\`; SELECT 1;" >/dev/null || return 1
 }
 
 # Interactive DB Drop (Checks existence + Drops all host rows + Verifies deletion)
@@ -419,7 +446,6 @@ drop_db_interactive() {
         fi
     }
 
-    # Verify MariaDB root connection first
     while true; do
         echo -e "\n ${C}▸ ${W}Enter MariaDB/MySQL root password to check & delete DB${N}"
         echo -ne " ${D}  (Hidden input | Enter = no password | 'skip' = skip DB): ${N}"
@@ -445,13 +471,11 @@ drop_db_interactive() {
         fi
     done
 
-    # Exact database existence check before dropping
     db_check=$(db_exec "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${target_db}';" 2>/dev/null)
 
     if [[ -z "$db_check" ]]; then
         echo -e "\n ${Y}○ Database '${target_db}' not found on this server!${N}"
 
-        # Clean leftover user row if DB is already absent
         orphan_hosts=$(db_exec "SELECT Host FROM mysql.user WHERE User = '${target_user}';" 2>/dev/null)
         if [[ -n "$orphan_hosts" ]]; then
             echo -e " ${Y}▸ Leftover user '${target_user}' still exists on:${N}"
@@ -497,14 +521,12 @@ drop_db_interactive() {
         fi
     fi
 
-    # Drop database strictly (no silent IF EXISTS masking)
     if ! db_exec "DROP DATABASE \`${target_db}\`;" >/dev/null 2>"$TMP_LOG"; then
         echo -e " ${R}✕ Failed to drop database '${target_db}'!${N}"
         tail -n 3 "$TMP_LOG" | sed "s/^/   /"
         return 1
     fi
 
-    # Drop every matching user@host row dynamically
     user_hosts=$(db_exec "SELECT Host FROM mysql.user WHERE User = '${target_user}';" 2>/dev/null)
     if [[ -n "$user_hosts" ]]; then
         while IFS= read -r uhost; do
@@ -513,7 +535,6 @@ drop_db_interactive() {
     fi
     db_exec "FLUSH PRIVILEGES;" >/dev/null 2>&1 || true
 
-    # Post-delete verification (ONLY print success when truly gone)
     db_check=$(db_exec "SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME = '${target_db}';" 2>/dev/null)
     user_check=$(db_exec "SELECT Host FROM mysql.user WHERE User = '${target_user}';" 2>/dev/null)
     if [[ -z "$db_check" && -z "$user_check" ]]; then
@@ -528,9 +549,9 @@ drop_db_interactive() {
     fi
 }
 
-# Setup Nginx Configuration (Auto http2 syntax for Nginx 1.25+)
+# Setup Nginx Configuration (Auto http2 syntax for Nginx 1.25+ & clean fastcgi_params)
 setup_nginx() {
-    mkdir -p /var/www/mythicaldash/logs
+    mkdir -p "${PANEL_DIR}/logs"
 
     local nginx_ver major minor
     local ssl_line="    listen 443 ssl http2;"
@@ -544,7 +565,7 @@ setup_nginx() {
         http2_line="    http2 on;"
     fi
 
-    cat > /etc/nginx/sites-available/MythicalDash.conf <<EOF
+    cat > "$NGINX_CONF" <<EOF
 server {
     listen 80;
     server_name $DOMAIN;
@@ -556,19 +577,19 @@ $ssl_line
 $http2_line
     server_name $DOMAIN;
 
-    root /var/www/mythicaldash/public;
+    root ${PANEL_DIR}/public;
     index index.php;
 
-    access_log /var/www/mythicaldash/logs/mythicaldash.app-access.log;
-    error_log  /var/www/mythicaldash/logs/mythicaldash.app-error.log error;
+    access_log ${PANEL_DIR}/logs/mythicaldash.app-access.log;
+    error_log  ${PANEL_DIR}/logs/mythicaldash.app-error.log error;
 
     client_max_body_size 100m;
     client_body_timeout 120s;
 
     sendfile off;
 
-    ssl_certificate /etc/certs/MythicalDash/fullchain.pem;
-    ssl_certificate_key /etc/certs/MythicalDash/privkey.pem;
+    ssl_certificate ${CERT_DIR}/fullchain.pem;
+    ssl_certificate_key ${CERT_DIR}/privkey.pem;
     ssl_session_cache shared:SSL:10m;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_ciphers "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:DHE-RSA-AES128-GCM-SHA256:DHE-RSA-AES256-GCM-SHA384";
@@ -589,7 +610,7 @@ $http2_line
         fastcgi_split_path_info ^(.+\.php)(/.+)\$;
         fastcgi_pass unix:/run/php/php8.3-fpm.sock;
         fastcgi_index index.php;
-        include fastcgi_params;
+        include /etc/nginx/fastcgi_params;
         fastcgi_param PHP_VALUE "upload_max_filesize = 100M \n post_max_size=100M";
         fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
         fastcgi_param HTTP_PROXY "";
@@ -599,7 +620,6 @@ $http2_line
         fastcgi_connect_timeout 300;
         fastcgi_send_timeout 300;
         fastcgi_read_timeout 300;
-        include /etc/nginx/fastcgi_params;
     }
 
     location ~ /\.ht {
@@ -609,7 +629,7 @@ $http2_line
 EOF
 
     rm -f /etc/nginx/sites-enabled/default
-    ln -sf /etc/nginx/sites-available/MythicalDash.conf /etc/nginx/sites-enabled/
+    ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/MythicalDash.conf
     nginx -t
     systemctl enable --now php8.3-fpm >/dev/null 2>&1 || true
     systemctl enable nginx >/dev/null 2>&1 || true
@@ -617,9 +637,8 @@ EOF
 }
 
 setup_cron_jobs() {
-    DEBIAN_FRONTEND=noninteractive apt-get install -y cron
-    systemctl enable --now cron
-    local cron_cmd="* * * * * /usr/bin/php8.3 /var/www/mythicaldash/crons/server.php >> /dev/null 2>&1"
+    systemctl enable --now cron >/dev/null 2>&1 || true
+    local cron_cmd="* * * * * /usr/bin/php8.3 ${PANEL_DIR}/crons/server.php >> /dev/null 2>&1"
     { crontab -l 2>/dev/null | grep -v "mythicaldash/crons/server.php" || true; echo "$cron_cmd"; } | crontab -
 }
 
@@ -635,9 +654,9 @@ install_mythicaldash() {
     echo -e " ${C}▸${N} ${D}Installer :${N} ${W}${BOLD}MythicalDash v3.2.3 Auto Setup${N}"
     echo -e " ${C}▸${N} ${D}Detected  :${N} ${C}${OS_NAME}${N} ${D}│ Mode:${N} ${G}${OS_MODE}${N}"
 
-    # Domain Input & Confirmation Loop
+    # Domain & Database Password Input Loop
     while true; do
-        echo -e "\n ${M}${BOLD}◈ DOMAIN SETUP${N}"
+        echo -e "\n ${M}${BOLD}◈ DOMAIN & DATABASE PASSWORD SETUP${N}"
         echo -e " ${D}${LINE}${N}"
         echo -e " ${D}  Example: dash.yourdomain.com or panel.example.com${N}"
         echo -ne " ${C}▸ ${W}Enter MythicalDash Domain : ${C}"
@@ -651,8 +670,23 @@ install_mythicaldash() {
 
         DOMAIN=$(echo "$DOMAIN" | sed -E 's|^https?://||' | sed 's|/$||' | sed 's|^www\.||' | tr '[:upper:]' '[:lower:]')
 
+        local def_pass
+        def_pass=$(openssl rand -base64 16 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 12)
+        [[ -z "$def_pass" ]] && def_pass="Mythical1234"
+        while true; do
+            echo -ne " ${C}▸ ${W}Set Database Password ${D}[Default: ${def_pass}]${W}: ${C}"
+            read -r DB_PASS
+            printf "${N}"
+            [[ -z "$DB_PASS" ]] && DB_PASS="$def_pass"
+            if [[ "$DB_PASS" =~ ^[a-zA-Z0-9_@#%+=.-]+$ ]]; then
+                break
+            fi
+            echo -e " ${R}✕ Use only letters, numbers, or _@#%+=.- (no quotes/spaces).${N}"
+        done
+
         echo -e " ${G}✓ ${D}Target Domain ${C}▸ ${W}${BOLD}${DOMAIN}${N}"
-        echo -ne " ${Y}▸ ${W}Is this domain correct? ${D}(y/n)${W}: ${G}"
+        echo -e " ${G}✓ ${D}DB Password   ${C}▸ ${Y}${BOLD}${DB_PASS}${N}"
+        echo -ne " ${Y}▸ ${W}Are these details correct? ${D}(y/n)${W}: ${G}"
         read -r CONF_DOM
         printf "${N}"
 
@@ -665,10 +699,10 @@ install_mythicaldash() {
     echo -e "\n ${V}${BOLD}◈ INSTALLATION SUMMARY${N}"
     echo -e " ${D}${LINE}${N}"
     echo -e " ${C}▸${N} ${D}OS Mode  :${N} ${G}${OS_MODE}${N}"
-    echo -e " ${C}▸${N} ${D}Stack    :${N} ${W}PHP 8.3, MariaDB, Nginx, Redis, Composer${N}"
+    echo -e " ${C}▸${N} ${D}Stack    :${N} ${W}PHP 8.3 (+Intl), MariaDB, Nginx, Redis, Composer${N}"
     echo -e " ${C}▸${N} ${D}Domain   :${N} ${C}https://${DOMAIN}${N}"
-    echo -e " ${C}▸${N} ${D}SSL Cert :${N} ${W}Self-Signed (/etc/certs/MythicalDash/)${N}"
-    echo -e " ${C}▸${N} ${D}Database :${N} ${W}${DB_NAME} (User: ${DB_USER} / Pass: ${DB_PASS})${N}"
+    echo -e " ${C}▸${N} ${D}SSL Cert :${N} ${W}Self-Signed (${CERT_DIR}/)${N}"
+    echo -e " ${C}▸${N} ${D}Database :${N} ${W}${DB_NAME} (User: ${DB_USER} / Pass: ${Y}${DB_PASS}${W})${N}"
     echo -e " ${D}${LINE}${N}"
 
     echo -ne " ${Y}▸ ${W}Continue with installation? ${D}(y/n)${W}: ${G}"
@@ -686,27 +720,29 @@ install_mythicaldash() {
     run_step 1  $TOTAL_STEPS "Updating system packages" update_system_packages || return 1
     run_step 2  $TOTAL_STEPS "Installing base utilities" install_base_utilities || return 1
     run_step 3  $TOTAL_STEPS "Configuring PHP 8.3 repository" install_php_repo || return 1
-    run_step 4  $TOTAL_STEPS "Installing PHP 8.3 + Stack" bash -c 'DEBIAN_FRONTEND=noninteractive apt-get install -y php8.3 php8.3-{common,cli,gd,mysql,mbstring,bcmath,xml,fpm,curl,zip} mariadb-server nginx tar unzip zip git redis-server dos2unix && (update-alternatives --set php /usr/bin/php8.3 >/dev/null 2>&1 || true)' || return 1
+    run_step 4  $TOTAL_STEPS "Installing PHP 8.3 + Stack" install_stack_packages || return 1
     run_step 5  $TOTAL_STEPS "Installing Composer" bash -c 'curl -sS https://getcomposer.org/installer | php8.3 -- --install-dir=/usr/local/bin --filename=composer' || return 1
 
     # Step 2: Download & Extract
     print_section "02" "DOWNLOADING MYTHICALDASH v3.2.3"
-    run_step 6  $TOTAL_STEPS "Creating /var/www/mythicaldash" mkdir -p /var/www/mythicaldash || return 1
-    run_step 7  $TOTAL_STEPS "Downloading MythicalDash.zip" curl -fsSL -o /var/www/mythicaldash/MythicalDash.zip https://github.com/MythicalLTD/MythicalDash/releases/download/3.2.3/MythicalDash.zip || return 1
-    run_step 8  $TOTAL_STEPS "Extracting archive & permissions" bash -c 'unzip -o /var/www/mythicaldash/MythicalDash.zip -d /var/www/mythicaldash && chown -R www-data:www-data /var/www/mythicaldash' || return 1
-    run_step 9  $TOTAL_STEPS "Installing Composer packages" bash -c 'cd /var/www/mythicaldash && COMPOSER_ALLOW_SUPERUSER=1 php8.3 /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction' || return 1
+    run_step 6  $TOTAL_STEPS "Creating ${PANEL_DIR}" mkdir -p "$PANEL_DIR" || return 1
+    run_step 7  $TOTAL_STEPS "Downloading MythicalDash.zip" curl -fsSL -o "${PANEL_DIR}/MythicalDash.zip" https://github.com/MythicalLTD/MythicalDash/releases/download/3.2.3/MythicalDash.zip || return 1
+    run_step 8  $TOTAL_STEPS "Extracting archive & permissions" bash -c "unzip -o '${PANEL_DIR}/MythicalDash.zip' -d '${PANEL_DIR}' && rm -f '${PANEL_DIR}/MythicalDash.zip' && chown -R www-data:www-data '${PANEL_DIR}'" || return 1
+    run_step 9  $TOTAL_STEPS "Installing Composer packages" bash -c "cd '${PANEL_DIR}' && COMPOSER_ALLOW_SUPERUSER=1 php8.3 /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction" || return 1
 
     # Step 3: SSL & Database
     print_section "03" "SSL CERTIFICATES & DATABASE"
-    run_step 10 $TOTAL_STEPS "Generating 4096-bit SSL cert" bash -c "mkdir -p /etc/certs/MythicalDash && openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 -subj '/C=NA/ST=NA/L=NA/O=NA/CN=${DOMAIN}' -keyout /etc/certs/MythicalDash/privkey.pem -out /etc/certs/MythicalDash/fullchain.pem" || return 1
+    run_step 10 $TOTAL_STEPS "Generating 4096-bit SSL cert" bash -c "mkdir -p '${CERT_DIR}' && openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 -subj '/C=NA/ST=NA/L=NA/O=NA/CN=${DOMAIN}' -keyout '${CERT_DIR}/privkey.pem' -out '${CERT_DIR}/fullchain.pem'" || return 1
     run_step 11 $TOTAL_STEPS "Creating MariaDB database" setup_database || return 1
 
     # Step 4: Interactive MythicalDash CLI Setup
     print_section "04" "MYTHICALDASH INTERACTIVE SETUP"
-    echo -e " ${Y}▸${N} ${D}DB Host:${N} ${W}127.0.0.1${N}  ${D}│ DB:${N} ${W}${DB_NAME}${N}  ${D}│ User:${N} ${W}${DB_USER}${N}  ${D}│ Pass:${N} ${W}${BOLD}${DB_PASS}${N}"
-    echo -e " ${D}${LINE}${N}\n"
+    echo -e " ${Y}╔${HR}╗${N}"
+    printf " ${Y}║${N}  ${M}◈${N}  ${W}${BOLD}%-68.68s${N}  ${Y}║${N}\n" "USE THESE EXACT DB CREDENTIALS WHEN PROMPTED BELOW:"
+    printf " ${Y}║${N}  ${C}▸${N} ${D}Host:${N} ${W}127.0.0.1${N}  ${D}│ DB/User:${N} ${W}%-23.23s${N} ${D}│ Pass:${N} ${G}${BOLD}%-13.13s${N}  ${Y}║${N}\n" "$DB_NAME" "$DB_PASS"
+    echo -e " ${Y}╚${HR}╝${N}\n"
 
-    cd /var/www/mythicaldash || return 1
+    cd "$PANEL_DIR" || return 1
     dos2unix arch.bash >/dev/null 2>&1 || true
     bash arch.bash
     chmod +x ./MythicalDash
@@ -715,39 +751,66 @@ install_mythicaldash() {
     ./MythicalDash -environment:newconfig || return 1
     ./MythicalDash -key:generate || return 1
 
-    echo -e "\n ${C}▸${N} ${W}Configuring database connection (Password: ${BOLD}${DB_PASS}${N}${W})...${N}"
-    ./MythicalDash -environment:database || {
-        echo -e "\n ${R}✕ Database configuration failed! Make sure you entered password: ${DB_PASS}${N}"
-        return 1
-    }
+    # Retry loop for DB setup & migrations
+    while true; do
+        echo -e "\n ${C}▸${N} ${W}Configuring database connection (Password: ${G}${BOLD}${DB_PASS}${N}${W})...${N}"
+        ./MythicalDash -environment:database
 
-    echo -e "\n ${C}▸${N} ${W}Running database migrations...${N}"
-    ./MythicalDash -migrate || return 1
+        echo -e "\n ${C}▸${N} ${W}Running database migrations...${N}"
+        if ./MythicalDash -migrate; then
+            break
+        fi
+
+        echo -e "\n ${R}✕ Database connection or migration failed (verify DB password: ${Y}${BOLD}${DB_PASS}${R}).${N}"
+        echo -ne " ${Y}▸ ${W}Retry database setup & migrations? ${D}(Y/n)${W}: ${G}"
+        read -r retry_db_setup
+        printf "${N}"
+        retry_db_setup=${retry_db_setup:-y}
+        if [[ "$retry_db_setup" != "y" && "$retry_db_setup" != "Y" ]]; then
+            echo -e " ${R}✕ Aborting installation before Nginx setup.${N}"
+            return 1
+        fi
+    done
 
     echo -e "\n ${C}▸${N} ${W}Starting custom panel setup...${N}"
     ./MythicalDash -environment:setup || return 1
 
-    chown -R www-data:www-data /var/www/mythicaldash
+    chown -R www-data:www-data "$PANEL_DIR"
 
     # Step 5: Nginx & Cron
     print_section "05" "NGINX WEB SERVER & CRON JOBS"
     run_step 12 $TOTAL_STEPS "Configuring & starting Nginx" setup_nginx || return 1
     run_step 13 $TOTAL_STEPS "Setting up background cron job" setup_cron_jobs || return 1
 
+    # Save Credentials
+    cat <<EOF > "$CRED_FILE"
+========================================
+ MYTHICALDASH V3 INSTALLATION DETAILS
+ Date: $(date)
+========================================
+Panel URL:     https://${DOMAIN}
+Install Path:  ${PANEL_DIR}
+Database Name: ${DB_NAME}
+Database User: ${DB_USER}
+Database Pass: ${DB_PASS}
+========================================
+EOF
+    chmod 600 "$CRED_FILE"
+
     # Completion Card
     local PHP_VER
-    PHP_VER=$(php8.3 -v 2>/dev/null | head -n 1 | awk '{print $2}')
+    PHP_VER=$(ascii_clean "$(php8.3 -v 2>/dev/null | head -n 1 | awk '{print $2}')")
     echo ""
     echo -e " ${G}╔${HR}╗${N}"
-    printf " ${G}║${N}  ${G}${BOLD}✓  %-45s${N}${M}${BOLD}%23s${N}  ${G}║${N}\n" "MYTHICALDASH V3 SETUP COMPLETE" "SPARK TECH | SKA"
+    printf " ${G}║${N}  ${G}${BOLD}✓  %-45.45s${N}${M}${BOLD}%23.23s${N}  ${G}║${N}\n" "MYTHICALDASH V3 SETUP COMPLETE" "SPARK TECH | SKA"
     echo -e " ${G}╠${HR}╣${N}"
     box_empty "$G"
-    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${W}${BOLD}%-54.54s${N}  ${G}║${N}\n" "Panel URL" "https://${DOMAIN}"
-    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${W}%-54.54s${N}  ${G}║${N}\n" "Database" "${DB_NAME} (User: ${DB_USER} / Pass: ${DB_PASS})"
-    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "Install Path" "/var/www/mythicaldash/"
-    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "SSL Certs" "/etc/certs/MythicalDash/"
-    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "Nginx Config" "/etc/nginx/sites-available/MythicalDash.conf"
-    printf " ${G}║${N}  ${C}▸${N} ${D}%-12s :${N} ${G}%-54.54s${N}  ${G}║${N}\n" "Stack Info" "PHP ${PHP_VER:-8.3} + Nginx + MariaDB + Redis"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12.12s :${N} ${W}${BOLD}%-54.54s${N}  ${G}║${N}\n" "Panel URL" "https://${DOMAIN}"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12.12s :${N} ${W}%-54.54s${N}  ${G}║${N}\n" "Database" "${DB_NAME} (${DB_USER} / ${DB_PASS})"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12.12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "Install Path" "${PANEL_DIR}/"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12.12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "SSL Certs" "${CERT_DIR}/"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12.12s :${N} ${C}%-54.54s${N}  ${G}║${N}\n" "Credentials" "${CRED_FILE}"
+    printf " ${G}║${N}  ${C}▸${N} ${D}%-12.12s :${N} ${G}%-54.54s${N}  ${G}║${N}\n" "Stack Info" "PHP ${PHP_VER:-8.3} (+Intl) + Nginx + MariaDB + Redis"
     box_empty "$G"
     echo -e " ${G}╠${HR}╣${N}"
     printf " ${G}║${N}  ${Y}▸${N} ${D}%-69.69s${N}  ${G}║${N}\n" "Note: Point DNS A-record to this VPS IP (Self-signed SSL is active)."
@@ -755,28 +818,33 @@ install_mythicaldash() {
 }
 
 # ==========================================================
-# OPTION [2]: UPDATE MYTHICALDASH V3
+# OPTION [2]: UPDATE MYTHICALDASH V3 (SAFE BACKUP + VERIFY)
 # ==========================================================
 update_mythicaldash() {
     show_sub_header "UPDATE MYTHICALDASH v3.2.3 (PHP 8.3)" "$Y"
 
     check_root || return 1
 
-    if [[ ! -d "/var/www/mythicaldash" ]]; then
-        echo -e " ${R}✕ MythicalDash directory (/var/www/mythicaldash) not found!${N}"
+    if [[ ! -d "$PANEL_DIR" ]]; then
+        echo -e " ${R}✕ MythicalDash directory (${PANEL_DIR}) not found!${N}"
         echo -e " ${D}  Please install MythicalDash first using Option [1].${N}"
         return 1
     fi
 
-    echo -e " ${Y}▸${N} ${D}Target Path :${N} ${W}/var/www/mythicaldash${N}"
+    echo -e " ${Y}▸${N} ${D}Target Path :${N} ${W}${PANEL_DIR}${N}"
     echo -e " ${Y}▸${N} ${D}Release     :${N} ${C}MythicalDash v3.2.3${N}\n"
 
-    run_step 1 6 "Downloading MythicalDash v3.2.3" curl -fsSL -o /var/www/mythicaldash/MythicalDash.zip https://github.com/MythicalLTD/MythicalDash/releases/download/3.2.3/MythicalDash.zip || return 1
-    run_step 2 6 "Extracting latest files" unzip -o /var/www/mythicaldash/MythicalDash.zip -d /var/www/mythicaldash || return 1
-    run_step 3 6 "Running architecture script" bash -c 'cd /var/www/mythicaldash && { dos2unix arch.bash >/dev/null 2>&1 || true; bash arch.bash; }' || return 1
-    run_step 4 6 "Updating Composer dependencies" bash -c 'cd /var/www/mythicaldash && COMPOSER_ALLOW_SUPERUSER=1 php8.3 /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction' || return 1
-    run_step 5 6 "Running database migrations" bash -c 'cd /var/www/mythicaldash && chmod +x ./MythicalDash && ./MythicalDash -migrate' || return 1
-    run_step 6 6 "Fixing permissions & services" bash -c 'chown -R www-data:www-data /var/www/mythicaldash && systemctl restart php8.3-fpm nginx 2>/dev/null || true' || return 1
+    local tmp_zip="/tmp/mythicaldash_v3_update_$$.zip"
+    local bak_cfg="/tmp/mythicaldash_cfg_bak_$$.yml"
+
+    [[ -f "${PANEL_DIR}/config.yml" ]] && cp -f "${PANEL_DIR}/config.yml" "$bak_cfg"
+
+    run_step 1 6 "Downloading & verifying v3.2.3" bash -c "curl -fsSL -o '${tmp_zip}' https://github.com/MythicalLTD/MythicalDash/releases/download/3.2.3/MythicalDash.zip && unzip -tq '${tmp_zip}'" || { rm -f "$tmp_zip" "$bak_cfg"; return 1; }
+    run_step 2 6 "Extracting latest files" bash -c "unzip -o '${tmp_zip}' -d '${PANEL_DIR}' && rm -f '${tmp_zip}' && [[ -f '${bak_cfg}' ]] && cp -f '${bak_cfg}' '${PANEL_DIR}/config.yml' && rm -f '${bak_cfg}' || true" || return 1
+    run_step 3 6 "Running architecture script" bash -c "cd '${PANEL_DIR}' && { dos2unix arch.bash >/dev/null 2>&1 || true; bash arch.bash; }" || return 1
+    run_step 4 6 "Updating Composer dependencies" bash -c "cd '${PANEL_DIR}' && COMPOSER_ALLOW_SUPERUSER=1 php8.3 /usr/local/bin/composer install --no-dev --optimize-autoloader --no-interaction" || return 1
+    run_step 5 6 "Running database migrations" bash -c "cd '${PANEL_DIR}' && chmod +x ./MythicalDash && ./MythicalDash -migrate" || return 1
+    run_step 6 6 "Fixing permissions & services" bash -c "chown -R www-data:www-data '${PANEL_DIR}' && systemctl restart php8.3-fpm nginx 2>/dev/null || true" || return 1
 
     echo -e "\n ${D}${LINE}${N}"
     echo -e " ${G}${BOLD}✓ UPDATE COMPLETE${N} ${D}│${N} ${W}MythicalDash updated by ${M}${BOLD}SPARK TECH | SKA${N}"
@@ -793,7 +861,7 @@ uninstall_mythicaldash() {
     echo -e " ${R}${BOLD}◈ WARNING — PERMANENT REMOVAL${N}"
     echo -e " ${D}${LINE}${N}"
     echo -e " ${W}▸ Drops MariaDB database '${DB_NAME}' and user '${DB_USER}'${N}"
-    echo -e " ${W}▸ Deletes /var/www/mythicaldash and SSL certs${N}"
+    echo -e " ${W}▸ Deletes ${PANEL_DIR} and SSL certs${N}"
     echo -e " ${W}▸ Removes MythicalDash Nginx config and cron job${N}\n"
 
     echo -ne " ${R}▸ ${W}Are you absolutely sure? ${D}(y/N)${W}: ${R}"
@@ -816,9 +884,9 @@ uninstall_mythicaldash() {
     }
 
     echo ""
-    run_step 1 4 "Removing /var/www/mythicaldash" rm -rf /var/www/mythicaldash
+    run_step 1 4 "Removing ${PANEL_DIR}" rm -rf "$PANEL_DIR" "$CRED_FILE"
     run_step 2 4 "Removing background cron job" bash -c '{ crontab -l 2>/dev/null | grep -v "mythicaldash/crons/server.php" || true; } | crontab -'
-    run_step 3 4 "Cleaning Nginx & SSL files" rm -rf /etc/nginx/sites-available/MythicalDash.conf /etc/nginx/sites-enabled/MythicalDash.conf /etc/certs/MythicalDash
+    run_step 3 4 "Cleaning Nginx & SSL files" rm -rf "$NGINX_CONF" /etc/nginx/sites-enabled/MythicalDash.conf "$CERT_DIR"
     run_step 4 4 "Restarting Nginx service" bash -c 'systemctl restart nginx 2>/dev/null || true'
 
     echo -e "\n ${D}${LINE}${N}"
