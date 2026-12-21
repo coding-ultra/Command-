@@ -11,7 +11,7 @@ Automated CLI installer and desktop manager for **XFCE4 + xRDP + TigerVNC + noVN
 ## Command
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/Rdp/novnc/novnc.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/Rdp/novnc/novnc.sh)
 ```
 
 ---
