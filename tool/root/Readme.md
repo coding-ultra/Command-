@@ -10,7 +10,7 @@ Automated CLI manager for **SSH Root Access & Security Control** on **Ubuntu** a
 ## Command
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/root/root.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/root/root.sh)
 ```
 
 ---
