@@ -11,7 +11,7 @@ Automated CLI installer and manager for **Cloudflare Tunnel (`cloudflared`)** on
 ## Command
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/cloudflare/cloudflare.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/cloudflare/cloudflare.sh)
 ```
 
 ---
