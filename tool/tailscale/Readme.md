@@ -11,7 +11,7 @@ Automated CLI installer and manager for **Tailscale** on **Ubuntu** and **Debian
 ## Command
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/tailscale/tailscale.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/tailscale/tailscale.sh)
 ```
 
 ---
