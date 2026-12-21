@@ -6,12 +6,11 @@ Automated CLI manager for **SSH Root Access & Security Control** on **Ubuntu** a
 ![Tool](https://img.shields.io/badge/SSH-Root%20Access%20v3.1-00D26A?style=flat-square)
 ![Brand](https://img.shields.io/badge/By-SPARK%20TECH%20%7C%20SKA-9B51E0?style=flat-square)
 
----
 
 ## Command
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/root/root.sh](https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/root/root.sh))
+bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/tool/root/root.sh)
 ```
 
 ---
