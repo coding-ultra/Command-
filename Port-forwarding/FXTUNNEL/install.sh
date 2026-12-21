@@ -26,31 +26,57 @@ V="\e[38;5;141m"
 BOLD="\e[1m"
 N="\e[0m"
 
-BOX_W=75
-HR=$(printf '═%.0s' $(seq 1 "$BOX_W"))
-THIN=$(printf '─%.0s' $(seq 1 71))
-
 SYS_OS=""
 SYS_RAM=""
 SYS_IP=""
+BOX_W=75
+HR=""
+THIN=""
 
 ascii_clean() {
     printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
 }
 
+refresh_box_dims() {
+    local cols
+    cols=$(tput cols 2>/dev/null || echo 75)
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=75
+    BOX_W=$((cols - 4))
+    ((BOX_W > 75)) && BOX_W=75
+    ((BOX_W < 46)) && BOX_W=46
+    HR=$(printf '═%.0s' $(seq 1 "$BOX_W"))
+    THIN=$(printf '─%.0s' $(seq 1 $((BOX_W - 4))))
+}
+
+strip_ansi() {
+    printf '%b' "$1" | sed -E 's/\x1B\[[0-9;]*[mK]//g'
+}
+
 box_row() {
+    refresh_box_dims
     local col="$1"
     local content="$2"
+    local max_inner=$((BOX_W - 2))
     local plain len pad
-    plain=$(printf '%b' "$content" | sed -E 's/\x1B\[[0-9;]*[mK]//g')
+
+    plain=$(strip_ansi "$content")
     len=$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m)
     len=${len// /}
-    pad=$((BOX_W - 2 - len))
+
+    if ((len > max_inner)); then
+        plain="${plain:0:$((max_inner - 1))}…"
+        content="${W}${plain}${N}"
+        len=$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m)
+        len=${len// /}
+    fi
+
+    pad=$((max_inner - len))
     ((pad < 0)) && pad=0
     printf " ${col}║${N} %b%*s ${col}║${N}\n" "$content" "$pad" ""
 }
 
 box_empty() {
+    refresh_box_dims
     local col="${1:-$C}"
     printf " ${col}║${N}%*s${col}║${N}\n" "$BOX_W" ""
 }
@@ -140,7 +166,9 @@ run_step() {
 
 show_header() {
     clear
+    refresh_box_dims
     get_sys_info
+
     local f_stat
     if systemctl is-active --quiet skahost-fxtunnel.service 2>/dev/null; then
         f_stat="${G}● RUNNING${N}"
@@ -153,27 +181,38 @@ show_header() {
     echo ""
     echo -e " ${M}╔${HR}╗${N}"
     box_empty "$M"
-    box_row "$M" "      ${C}${BOLD}█▀▀╗ █ █╗ ▀█▀╗ █ █╗ █▄ █╗ █▄ █╗ █▀▀╗ █╗  ${N}"
-    box_row "$M" "      ${V}${BOLD}█▀▀╝ ▀█╔╝  █╔╝ █ █║ █ ▀█║ █ ▀█║ █▀▀╝ █║  ${N}"
-    box_row "$M" "      ${B}${BOLD}▀╝    ▀╝   ▀╝  ▀▀▀╝ ▀  ▀╝ ▀  ▀╝ ▀▀▀╝ ▀▀▀╝${N}"
+    if ((BOX_W >= 62)); then
+        box_row "$M" "      ${C}${BOLD}█▀▀╗ █ █╗ ▀█▀╗ █ █╗ █▄ █╗ █▄ █╗ █▀▀╗ █╗  ${N}"
+        box_row "$M" "      ${V}${BOLD}█▀▀╝ ▀█╔╝  █╔╝ █ █║ █ ▀█║ █ ▀█║ █▀▀╝ █║  ${N}"
+        box_row "$M" "      ${B}${BOLD}▀╝    ▀╝   ▀╝  ▀▀▀╝ ▀  ▀╝ ▀  ▀╝ ▀▀▀╝ ▀▀▀╝${N}"
+    else
+        box_row "$M" "  ${C}${BOLD}FXTUNNEL${N} ${D}│${N} ${Y}${BOLD}SPARK TECH | SKA${N}"
+    fi
     box_empty "$M"
     echo -e " ${M}╠${HR}╣${N}"
-    box_row "$M" "${f_stat} ${D}│${N} ${D}OS:${N} ${W}${SYS_OS}${N} ${D}│${N} ${D}RAM:${N} ${C}${SYS_RAM}${N} ${D}│${N} ${D}IP:${N} ${C}${SYS_IP}${N}"
+    box_row "$M" "${f_stat} ${D}│${N} ${W}${SYS_OS}${N} ${D}│${N} ${C}${SYS_RAM}${N} ${D}│${N} ${C}${SYS_IP}${N}"
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
 show_menu() {
+    refresh_box_dims
+    local title_w=$((BOX_W - 26))
+    local item_w=$((BOX_W - 36))
+    local hint_w=24
+    ((title_w < 16)) && title_w=16
+    ((item_w < 18)) && item_w=18
+
     echo -e " ${C}╔${HR}╗${N}"
-    box_row "$C" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'FXTUNNEL CONTROL PANEL')${N}${D}$(printf '%24.24s' '[ SPARK TECH | SKA ]')${N}"
+    box_row "$C" "${M}◈${N}  ${W}${BOLD}$(printf "%-${title_w}.${title_w}s" 'FXTUNNEL PANEL')${N}${D}$(printf "%${hint_w}.${hint_w}s" '[ SPARK TECH | SKA ]')${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Install fxTunnel Core')${N}${D}$(printf '%26.26s' 'Official CLI + PATH')${N}"
-    box_row "$C" " ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Setup & Start Tunnel')${N}${D}$(printf '%26.26s' 'systemd Service (Port/Token)')${N}"
-    box_row "$C" " ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Stop & Delete Tunnel')${N}${D}$(printf '%26.26s' 'Remove Service & Process')${N}"
-    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Check Service Status')${N}${D}$(printf '%26.26s' 'systemctl status')${N}"
+    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Install Core')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'CLI + PATH')${N}"
+    box_row "$C" " ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Start Tunnel')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'Port/Token')${N}"
+    box_row "$C" " ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Stop Tunnel')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'Remove Svc')${N}"
+    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Check Status')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'systemd')${N}"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
-    box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Exit fxTunnel Panel')${N}${D}$(printf '%26.26s' 'Close Session')${N}"
+    box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf "%-${item_w}.${item_w}s" 'Exit Panel')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'Close')${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
 }
 
@@ -269,6 +308,8 @@ check_fxtunnel_status() {
     fi
     systemctl --no-pager -l status skahost-fxtunnel.service | head -n 18
 }
+
+refresh_box_dims
 
 while true; do
     show_header
