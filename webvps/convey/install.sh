@@ -35,6 +35,7 @@ PANEL_DIR="/var/www/convoy"
 CRED_FILE="/root/convoy_credentials.txt"
 RELEASE_URL="https://github.com/ConvoyPanel/panel/releases/latest/download/panel.tar.gz"
 APP_URL=""
+APP_DOMAIN=""
 DB_PASS=""
 DB_ROOT_PASS=""
 COMPOSE_CMD=()
@@ -331,11 +332,36 @@ configure_convoy_env() {
         fi
     fi
 
+    # Core required Convoy variables (APP_DOMAIN is required by Caddy in docker-compose)
+    set_env_kv ".env" "APP_DOMAIN" "$APP_DOMAIN"
     set_env_kv ".env" "APP_URL" "$APP_URL"
     set_env_kv ".env" "DB_PASSWORD" "$DB_PASS"
-    grep -q "^DB_ROOT_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "DB_ROOT_PASSWORD" "$DB_ROOT_PASS"
+    set_env_kv ".env" "DB_ROOT_PASSWORD" "$DB_ROOT_PASS"
     grep -q "^MYSQL_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MYSQL_PASSWORD" "$DB_PASS"
     grep -q "^MYSQL_ROOT_PASSWORD=" .env 2>/dev/null && set_env_kv ".env" "MYSQL_ROOT_PASSWORD" "$DB_ROOT_PASS"
+
+    # Auto-detect & populate any other required ${VAR:?...} entries in Compose file
+    local cmp_file=""
+    [[ -f "docker-compose.yml" ]] && cmp_file="docker-compose.yml"
+    [[ -z "$cmp_file" && -f "compose.yaml" ]] && cmp_file="compose.yaml"
+
+    if [[ -n "$cmp_file" ]]; then
+        local req_vars req_var cur_val
+        req_vars=$(grep -oE '\$\{[A-Za-z0-9_]+:\?' "$cmp_file" 2>/dev/null | sed -E 's/^\$\{([A-Za-z0-9_]+):\?$/\1/' | sort -u)
+        for req_var in $req_vars; do
+            cur_val=$(grep -E "^${req_var}=" .env 2>/dev/null | head -n 1 | cut -d= -f2-)
+            if [[ -z "$cur_val" ]]; then
+                case "$req_var" in
+                    *DOMAIN*|*HOST*) set_env_kv ".env" "$req_var" "$APP_DOMAIN" ;;
+                    *URL*) set_env_kv ".env" "$req_var" "$APP_URL" ;;
+                    *ROOT*PASS*) set_env_kv ".env" "$req_var" "$DB_ROOT_PASS" ;;
+                    *PASS*|*SECRET*) set_env_kv ".env" "$req_var" "$DB_PASS" ;;
+                    *USER*) set_env_kv ".env" "$req_var" "convoy" ;;
+                    *DB*|*DATABASE*) set_env_kv ".env" "$req_var" "convoy" ;;
+                esac
+            fi
+        done
+    fi
     return 0
 }
 
@@ -349,7 +375,7 @@ detect_app_service() {
             return 0
         fi
     done
-    head -n 1 <<< "$svcs"
+    grep -Evx 'web|caddy|nginx|mysql|mariadb|db|database|redis|postgres|postgresql' <<< "$svcs" | head -n 1
 }
 
 start_convoy_containers() {
@@ -411,13 +437,13 @@ install_convoy() {
     while true; do
         echo -e "\n ${M}${BOLD}◈ DOMAIN & DATABASE PASSWORD SETUP${N}"
         echo -e " ${D}${LINE}${N}"
-        echo -e " ${D}  Example: https://vps.yourdomain.com or http://${SYS_IP}:8000${N}"
-        echo -ne " ${C}▸ ${W}Enter Panel URL / Domain : ${C}"
+        echo -e " ${D}  Example: vps.yourdomain.com or http://${SYS_IP}${N}"
+        echo -ne " ${C}▸ ${W}Enter Panel Domain / URL : ${C}"
         read -r raw_url
         printf "${N}"
 
         if [[ -z "$raw_url" ]]; then
-            echo -e " ${R}✕ Panel URL cannot be empty! Try again.${N}"
+            echo -e " ${R}✕ Panel Domain / URL cannot be empty! Try again.${N}"
             continue
         fi
 
@@ -426,6 +452,17 @@ install_convoy() {
             APP_URL="https://${raw_url}"
         else
             APP_URL="$raw_url"
+        fi
+
+        # Extract bare domain/IP for APP_DOMAIN (no protocol, path, or port)
+        APP_DOMAIN="${APP_URL#http://}"
+        APP_DOMAIN="${APP_DOMAIN#https://}"
+        APP_DOMAIN="${APP_DOMAIN%%/*}"
+        APP_DOMAIN="${APP_DOMAIN%%:*}"
+
+        if [[ -z "$APP_DOMAIN" ]]; then
+            echo -e " ${R}✕ Invalid domain/URL! Try again.${N}"
+            continue
         fi
 
         local def_pass
@@ -446,6 +483,7 @@ install_convoy() {
         DB_ROOT_PASS=$(openssl rand -base64 18 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c 16)
         [[ -z "$DB_ROOT_PASS" ]] && DB_ROOT_PASS="${DB_PASS}Root"
 
+        echo -e " ${G}✓ ${D}App Domain  ${C}▸ ${W}${BOLD}${APP_DOMAIN}${N}"
         echo -e " ${G}✓ ${D}Panel URL   ${C}▸ ${W}${BOLD}${APP_URL}${N}"
         echo -e " ${G}✓ ${D}DB Password ${C}▸ ${Y}${BOLD}${DB_PASS}${N}"
         echo -ne " ${Y}▸ ${W}Confirm these settings? ${D}(y/n)${W}: ${G}"
@@ -484,6 +522,7 @@ install_convoy() {
  CONVOY PANEL INSTALLATION DETAILS
  Date: $(date)
 ========================================
+App Domain:       ${APP_DOMAIN}
 Panel URL:        ${APP_URL}
 Install Path:     ${PANEL_DIR}
 Database Pass:    ${DB_PASS}
@@ -498,7 +537,7 @@ EOF
     echo -e " ${G}╠${HR}╣${N}"
     box_empty "$G"
     box_row "$G" "${C}▸${N} ${D}Panel URL   :${N} ${W}${BOLD}${APP_URL:0:52}${N}"
-    box_row "$G" "${C}▸${N} ${D}Install Dir :${N} ${C}${PANEL_DIR}${N}"
+    box_row "$G" "${C}▸${N} ${D}App Domain  :${N} ${C}${APP_DOMAIN:0:52}${N}"
     box_row "$G" "${C}▸${N} ${D}Credentials :${N} ${C}${CRED_FILE}${N}"
     box_empty "$G"
     echo -e " ${G}╚${HR}╝${N}"
