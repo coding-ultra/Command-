@@ -31,6 +31,7 @@ SYS_RAM=""
 SYS_IP=""
 SYS_KVM=0
 COCKPIT_PORT="9090"
+COCKPIT_FILES_LOCAL="/usr/local/share/cockpit/files"
 BOX_W=68
 INNER_W=66
 HR=""
@@ -155,6 +156,22 @@ svc_enabled_badge() {
 
 pkg_installed() {
     dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "install ok installed"
+}
+
+cockpit_files_source() {
+    if pkg_installed cockpit-files; then
+        printf 'apt'
+    elif [[ -f "${COCKPIT_FILES_LOCAL}/manifest.json" ]]; then
+        printf 'github'
+    elif [[ -f "/usr/share/cockpit/files/manifest.json" ]]; then
+        printf 'system'
+    else
+        printf 'none'
+    fi
+}
+
+cockpit_files_installed() {
+    [[ "$(cockpit_files_source)" != "none" ]]
 }
 
 detect_port() {
@@ -282,7 +299,7 @@ show_header() {
     vm_run=$(count_vms_running)
     vm_all=$(count_vms_all)
 
-    if pkg_installed cockpit-files; then
+    if cockpit_files_installed; then
         files_stat="${G}Installed${N}"
     else
         files_stat="${D}Not Installed${N}"
@@ -351,14 +368,67 @@ _install_kvm_pkg() {
 }
 
 _install_files_pkg() {
+    # 1. Try standard APT repository
     if apt-cache show cockpit-files >/dev/null 2>&1; then
-        DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cockpit-files
-        systemctl restart cockpit.socket 2>/dev/null || true
-        return 0
-    else
-        echo "Package 'cockpit-files' is not available in current APT repositories."
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq cockpit-files; then
+            systemctl restart cockpit.socket 2>/dev/null || true
+            return 0
+        fi
+    fi
+
+    # 2. Try OS backports repository if configured
+    local codename=""
+    if [[ -f /etc/os-release ]]; then
+        codename=$(awk -F= '/^VERSION_CODENAME=/ {gsub(/"/,"",$2); print $2}' /etc/os-release)
+    fi
+    if [[ -n "$codename" ]] && apt-cache policy 2>/dev/null | grep -q "${codename}-backports"; then
+        if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq -t "${codename}-backports" cockpit-files; then
+            systemctl restart cockpit.socket 2>/dev/null || true
+            return 0
+        fi
+    fi
+
+    # 3. Auto GitHub Release fallback (cockpit-project/cockpit-files)
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl xz-utils tar ca-certificates || return 1
+
+    local dl_url tmp_dir manifest dist_dir
+    dl_url=$(curl -fsSL "https://api.github.com/repos/cockpit-project/cockpit-files/releases/latest" \
+        | grep -Eo 'https://github\.com/cockpit-project/cockpit-files/releases/download/[^"]+/cockpit-files-[0-9.]+\.tar\.xz' \
+        | head -n 1)
+
+    if [[ -z "$dl_url" ]]; then
+        echo "Failed to fetch latest cockpit-files release URL from GitHub."
         return 1
     fi
+
+    tmp_dir=$(mktemp -d /tmp/spark_cockpit_files_XXXXXX)
+    if ! curl -fsSL "$dl_url" -o "${tmp_dir}/cockpit-files.tar.xz"; then
+        rm -rf "$tmp_dir"
+        echo "Failed to download ${dl_url}"
+        return 1
+    fi
+
+    if ! tar -xJf "${tmp_dir}/cockpit-files.tar.xz" -C "$tmp_dir"; then
+        rm -rf "$tmp_dir"
+        echo "Failed to extract cockpit-files archive."
+        return 1
+    fi
+
+    manifest=$(find "$tmp_dir" -type f -name 'manifest.json' | head -n 1)
+    if [[ -z "$manifest" ]]; then
+        rm -rf "$tmp_dir"
+        echo "manifest.json not found in extracted archive."
+        return 1
+    fi
+
+    dist_dir=$(dirname "$manifest")
+    mkdir -p "$COCKPIT_FILES_LOCAL"
+    rm -rf "${COCKPIT_FILES_LOCAL:?}/"*
+    cp -a "${dist_dir}/." "$COCKPIT_FILES_LOCAL/"
+    rm -rf "$tmp_dir"
+
+    systemctl restart cockpit.socket 2>/dev/null || true
+    [[ -f "${COCKPIT_FILES_LOCAL}/manifest.json" ]]
 }
 
 show_access_banner() {
@@ -379,20 +449,18 @@ install_stack() {
     run_step 1 4 "Updating APT package index" _apt_update || return 1
     run_step 2 4 "Installing Cockpit web console" _install_cockpit_pkg || return 1
     run_step 3 4 "Installing KVM & Libvirt stack" _install_kvm_pkg || return 1
-    if ! run_step 4 4 "Installing cockpit-files manager" _install_files_pkg; then
-        echo -e " ${Y}▸ Note: cockpit-files skipped (not in this OS repo). Core Cockpit + KVM is ready.${N}"
-    fi
+    run_step 4 4 "Installing cockpit-files manager" _install_files_pkg || true
     show_access_banner
 }
 
 install_component_menu() {
     show_header
     echo -e " ${C}╔${HR}╗${N}"
-    box_split "$C" "${M}◈${N} ${W}${BOLD}INSTALL COMPONENT${N}" "${D}APT Package Manager${N}"
+    box_split "$C" "${M}◈${N} ${W}${BOLD}INSTALL COMPONENT${N}" "${D}APT + GitHub Fallback${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_split "$C" " ${G}${BOLD}[1]${N} ${W}Cockpit Web Console${N}" "${D}cockpit + root login${N}"
     box_split "$C" " ${C}${BOLD}[2]${N} ${W}KVM + Libvirt + Machines${N}" "${D}qemu-kvm + virt-manager${N}"
-    box_split "$C" " ${V}${BOLD}[3]${N} ${W}Cockpit Files Manager${N}" "${D}cockpit-files web tab${N}"
+    box_split "$C" " ${V}${BOLD}[3]${N} ${W}Cockpit Files Manager${N}" "${D}APT / Backports / GitHub${N}"
     box_split "$C" " ${Y}${BOLD}[4]${N} ${W}All Components (Full Stack)${N}" "${D}Recommended${N}"
     box_divider "$C"
     box_split "$C" " ${D}${BOLD}[0]${N} ${D}▸ Back to Main Menu${N}" "${D}Return${N}"
@@ -420,7 +488,7 @@ install_component_menu() {
             echo ""
             run_step 1 2 "Updating APT index" _apt_update || return 1
             run_step 2 2 "Installing cockpit-files" _install_files_pkg && \
-                echo -e "\n ${G}✓ cockpit-files installed. Refresh Cockpit browser tab.${N}"
+                echo -e "\n ${G}✓ cockpit-files installed ($(cockpit_files_source)). Refresh Cockpit browser tab.${N}"
             ;;
         4) install_stack ;;
         0|"") return 0 ;;
@@ -431,31 +499,37 @@ install_component_menu() {
 # ==========================================================
 # UNINSTALL ACTIONS
 # ==========================================================
+_purge_installed_pkgs() {
+    local pkgs=() p
+    for p in "$@"; do
+        pkg_installed "$p" && pkgs+=("$p")
+    done
+    if ((${#pkgs[@]} > 0)); then
+        DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq "${pkgs[@]}"
+        DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq
+    fi
+}
+
 _uninstall_cockpit_pkg() {
     systemctl disable --now cockpit.socket cockpit.service 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq cockpit
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq
+    _purge_installed_pkgs cockpit
 }
 
 _uninstall_kvm_pkg() {
     systemctl disable --now libvirtd 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq \
-        qemu-kvm libvirt-daemon-system libvirt-clients bridge-utils virt-manager cockpit-machines
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq
+    _purge_installed_pkgs qemu-kvm libvirt-daemon-system libvirt-clients bridge-utils virt-manager cockpit-machines
 }
 
 _uninstall_files_pkg() {
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq cockpit-files
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq
+    _purge_installed_pkgs cockpit-files
+    rm -rf "$COCKPIT_FILES_LOCAL"
     systemctl restart cockpit.socket 2>/dev/null || true
 }
 
 _uninstall_stack_pkg() {
     systemctl disable --now cockpit.socket cockpit.service libvirtd 2>/dev/null || true
-    DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq \
-        cockpit-files cockpit cockpit-machines qemu-kvm libvirt-daemon-system libvirt-clients bridge-utils virt-manager
-    DEBIAN_FRONTEND=noninteractive apt-get autoremove -y -qq
-    rm -rf /etc/systemd/system/cockpit.socket.d
+    _purge_installed_pkgs cockpit-files cockpit cockpit-machines qemu-kvm libvirt-daemon-system libvirt-clients bridge-utils virt-manager
+    rm -rf "$COCKPIT_FILES_LOCAL" /etc/systemd/system/cockpit.socket.d
     systemctl daemon-reload 2>/dev/null || true
 }
 
@@ -466,7 +540,7 @@ uninstall_component_menu() {
     echo -e " ${R}╠${HR}╣${N}"
     box_split "$R" " ${Y}${BOLD}[1]${N} ${W}Remove Cockpit Only${N}" "${D}cockpit${N}"
     box_split "$R" " ${Y}${BOLD}[2]${N} ${W}Remove KVM + Libvirt Only${N}" "${D}qemu-kvm + libvirt + machines${N}"
-    box_split "$R" " ${Y}${BOLD}[3]${N} ${W}Remove Cockpit Files Only${N}" "${D}cockpit-files${N}"
+    box_split "$R" " ${Y}${BOLD}[3]${N} ${W}Remove Cockpit Files Only${N}" "${D}APT + Local GitHub Files${N}"
     box_split "$R" " ${R}${BOLD}[4]${N} ${W}Remove ALL (Full Stack)${N}" "${D}Cockpit + KVM + Files${N}"
     box_divider "$R"
     box_split "$R" " ${D}${BOLD}[0]${N} ${D}▸ Back to Main Menu${N}" "${D}Cancel${N}"
@@ -582,9 +656,10 @@ service_controls() {
 # ==========================================================
 show_full_status() {
     show_header
-    local pkg svc vm_run vm_all
+    local pkg svc vm_run vm_all cf_src
     vm_run=$(count_vms_running)
     vm_all=$(count_vms_all)
+    cf_src=$(cockpit_files_source)
 
     echo -e " ${V}╔${HR}╗${N}"
     box_split "$V" "${M}◈${N} ${W}${BOLD}FULL SYSTEM STATUS${N}" "${C}https://${SYS_IP}:${COCKPIT_PORT}${N}"
@@ -596,13 +671,19 @@ show_full_status() {
 
     box_divider "$V"
     box_row "$V" " ${Y}${BOLD}Installed Packages${N}"
-    for pkg in cockpit cockpit-machines cockpit-files qemu-kvm libvirt-daemon-system virt-manager; do
+    for pkg in cockpit cockpit-machines qemu-kvm libvirt-daemon-system virt-manager; do
         if pkg_installed "$pkg"; then
             box_split "$V" "  ${G}✓${N} ${W}${pkg}${N}" "${G}installed${N}"
         else
             box_split "$V" "  ${R}✕${N} ${D}${pkg}${N}" "${R}missing${N}"
         fi
     done
+
+    if [[ "$cf_src" != "none" ]]; then
+        box_split "$V" "  ${G}✓${N} ${W}cockpit-files${N}" "${G}installed (${cf_src})${N}"
+    else
+        box_split "$V" "  ${R}✕${N} ${D}cockpit-files${N}" "${R}missing${N}"
+    fi
 
     box_divider "$V"
     box_split "$V" " ${Y}${BOLD}Virtual Machines${N}" "${G}${vm_run} Running${N} ${D}/${N} ${Y}${vm_all} Total${N}"
@@ -677,4 +758,3 @@ while true; do
             ;;
     esac
 done
-
