@@ -1,4 +1,4 @@
-# Pterodactyl Extension Manager (PX) — SPARK TECH | SKA
+# Pterodactyl Extension Manager  — SPARK TECH | SKA
 
 Automated CLI batch installer and responsive Neon Cyber manager for **65 Pterodactyl Blueprint Extensions**. Features a 10-second Gaming Cyber Express Train startup animation, alphabetically sorted (A–Z) catalog, multi-select & range selection (`1 5 12` or `1-10`), live Blueprint status detection, and adaptive 1/2-column layout for mobile and PC terminals.
 
