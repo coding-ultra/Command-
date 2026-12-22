@@ -264,7 +264,6 @@ train_intro() {
     local rail_line
     rail_line=$(repeat_str '═' "$cols")
 
-    # Star & sleeper patterns for scrolling parallax
     local star_pat1="   *        .      +          *      .        +        *       .    "
     local star_pat2="        .       *        +        .      *         +       .      * "
     local tie_pat="╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══╧══"
@@ -275,7 +274,6 @@ train_intro() {
     printf "\e[?25l"
     clear
 
-    # Top Gaming HUD
     local title="✦ SPARK TECH | SKA — CYBER EXPRESS [PX] ✦"
     local tlen tcol
     tlen=$(visible_len "$title")
@@ -292,7 +290,6 @@ train_intro() {
         printf "\e[2;%dH${C}%s${N}" "$hcol" "$hud"
     fi
 
-    # Fixed glowing neon rail
     printf "\e[%d;1H${C}%s${N}" "$r_rail" "$rail_line"
 
     local train_len=48
@@ -306,7 +303,6 @@ train_intro() {
         elapsed=$((now - start_ts))
         ((elapsed >= duration)) && break
 
-        # Parallax Stars
         if ((r_sky1 >= 4)); then
             local so1=$(( (tick / 2) % 68 ))
             printf "\e[%d;1H${D}%s${N}" "$r_sky1" "${star_pat1:$so1:$cols}"
@@ -316,11 +312,9 @@ train_intro() {
             printf "\e[%d;1H${B}%s${N}" "$r_sky2" "${star_pat2:$so2:$cols}"
         fi
 
-        # Clear train band rows before blitting new frame
         printf "\e[%d;1H\e[2K\e[%d;1H\e[2K\e[%d;1H\e[2K\e[%d;1H\e[2K\e[%d;1H\e[2K" \
             "$r_smoke" "$r_roof" "$r_body1" "$r_body2" "$r_wheel"
 
-        # Animated Smoke Puffs rising from chimney
         case $((tick % 4)) in
             0) _blit_seg "$r_smoke" $((x + 28)) "$cols" "${W}" "   o  O  ( )" ;;
             1) _blit_seg "$r_smoke" $((x + 27)) "$cols" "${C}" "  o  O  ( ) " ;;
@@ -328,17 +322,14 @@ train_intro() {
             3) _blit_seg "$r_smoke" $((x + 25)) "$cols" "${V}" ".  o  O  o  " ;;
         esac
 
-        # Train Roof (3 cars: Rear Coach + Mid Coach + Cyber Engine)
         _blit_seg "$r_roof" "$x" "$cols" "${M}${BOLD}" "  __________  "
         _blit_seg "$r_roof" $((x + 14)) "$cols" "${V}${BOLD}" "  __________  "
         _blit_seg "$r_roof" $((x + 28)) "$cols" "${C}${BOLD}" "  ______ _||_  "
 
-        # Train Upper Body
         _blit_seg "$r_body1" "$x" "$cols" "${M}${BOLD}" " |[ SKA-PX ]|-"
         _blit_seg "$r_body1" $((x + 14)) "$cols" "${V}${BOLD}" " |[ 65 EXT ]|-"
         _blit_seg "$r_body1" $((x + 28)) "$cols" "${C}${BOLD}" " |[CYBER]|__\\ "
 
-        # Train Lower Body + Pulsing Headlight Beam
         _blit_seg "$r_body2" "$x" "$cols" "${M}" " |__________|="
         _blit_seg "$r_body2" $((x + 14)) "$cols" "${V}" " |__________|="
         _blit_seg "$r_body2" $((x + 28)) "$cols" "${C}${BOLD}" " |__________|>"
@@ -348,7 +339,6 @@ train_intro() {
             _blit_seg "$r_body2" $((x + 42)) "$cols" "${W}${BOLD}" "--->>>"
         fi
 
-        # Spinning Wheels
         if ((tick % 2 == 0)); then
             _blit_seg "$r_wheel" "$x" "$cols" "${G}${BOLD}" "  (o)    (o)  "
             _blit_seg "$r_wheel" $((x + 14)) "$cols" "${G}${BOLD}" "  (o)    (o)  "
@@ -359,15 +349,12 @@ train_intro() {
             _blit_seg "$r_wheel" $((x + 28)) "$cols" "${G}${BOLD}" "  (O)(O)  (O) "
         fi
 
-        # Scrolling Railway Sleepers (high-speed effect)
         local toff=$(( (tick * 2) % 3 ))
         printf "\e[%d;1H${D}%s${N}" "$r_tie" "${tie_pat:$toff:$cols}"
 
-        # Dynamic Gaming Speedometer (280 -> 360 KM/H)
         spd=$(( 285 + (elapsed * 8) + (tick % 7) ))
         _draw_train_bar "$elapsed" "$duration" "$cols" "$lines" "$spd"
 
-        # Move train forward & wrap smoothly
         x=$((x + 2))
         if ((x > cols + 2)); then
             x=$((-train_len))
@@ -511,7 +498,9 @@ show_menu() {
                 local right_col="${mk2} ${C}${BOLD}${num2}${N} ${W}$(printf "%-${nw}.${nw}s" "$name2")${N} ${st2}"
                 box_center "$C" "${left_col} ${D}│${N} ${right_col}"
             else
-                box_row "$C" "  ${left_col}"
+                local empty_right
+                empty_right=$(printf "%*s" $((nw + 9)) "")
+                box_center "$C" "${left_col}   ${empty_right}"
             fi
         done
     else
@@ -671,7 +660,6 @@ while true; do
             continue
             ;;
         *)
-            # Supports space/comma separated IDs & ranges (e.g. "1 4 12", "1,5,9", "1-5")
             cleaned="${choice//,/ }"
             for token in $cleaned; do
                 if [[ "$token" =~ ^([0-9]+)-([0-9]+)$ ]]; then
