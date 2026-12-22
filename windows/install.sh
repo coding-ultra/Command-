@@ -1,14 +1,11 @@
 #!/usr/bin/env bash
 # ==============================================================================
-#  WINDOWS RDP AUTO INSTALLER & MANAGER (Ubuntu • Debian • Alpine)
+#  WINDOWS KVM DOCKER RDP CONTROL CENTER (Ubuntu • Debian • Alpine)
 #  Control Center & Neon Cyber UI : SPARK TECH | SKA
 # ==============================================================================
 
 TMP_LOG="/tmp/.spark_winrdp_$$.log"
 CONF_FILE="$HOME/.spark_winrdp.conf"
-CONTAINER_NAME="win-rdp"
-VOLUME_NAME="win-rdp-data"
-IMAGE_NAME="dockurr/windows:latest"
 
 cleanup() {
     printf "\e[?25h\e[0m"
@@ -30,20 +27,17 @@ V="\e[38;5;141m"
 BOLD="\e[1m"
 N="\e[0m"
 
-# Windows Versions: Display Name|dockurr VERSION tag|Min RAM (GB)|Min Disk (GB)|Category
-WIN_VERSIONS=(
-    "Windows 7 Ultimate|7u|2|20|Desktop"
-    "Windows 8.1 Enterprise|8e|2|24|Desktop"
-    "Windows 10 LTSC|10l|2|28|Desktop"
-    "Windows 10 Pro|10|4|32|Desktop"
-    "Windows 11 LTSC|11l|4|36|Desktop"
-    "Windows 11 Pro|11|4|40|Desktop"
-    "Windows Server 2012 R2|2012|2|24|Server"
-    "Windows Server 2016|2016|3|30|Server"
-    "Windows Server 2019|2019|4|32|Server"
-    "Windows Server 2022|2022|4|36|Server"
-    "Windows Server 2025|2025|4|40|Server"
+# Available KVM Docker Images (Display Name|Docker Image|Min RAM GB|Min Disk GB)
+WIN_IMAGES=(
+    "Windows 10 Ultra Lite|hopingboyz/win10-ultra-lite|2|20"
+    "Windows 10 Standard|hopingboyz/win10|4|32"
+    "Windows 11 Lite|hopingboyz/win11-lite|4|36"
+    "Custom Docker Image|CUSTOM|2|20"
 )
+
+CONTAINER_NAME="spark-rdp"
+DATA_VOL="spark_rdp_data"
+ISO_VOL="spark_rdp_iso"
 
 SYS_OS_ID="unknown"
 SYS_OS_NAME="Linux"
@@ -58,6 +52,29 @@ BOX_W=68
 INNER_W=66
 HR=""
 THIN=""
+
+# Runtime deploy parameters
+DEPLOY_IMAGE=""
+DEPLOY_NAME=""
+DEPLOY_DATA_VOL=""
+DEPLOY_ISO_VOL=""
+DEPLOY_NOVNC_PORT=""
+DEPLOY_VNC_PORT=""
+DEPLOY_RDP_PORT=""
+DEPLOY_PASS=""
+DEPLOY_RAM_MB=""
+DEPLOY_CPU=""
+DEPLOY_DISK_GB=""
+
+load_saved_conf() {
+    if [[ -f "$CONF_FILE" ]]; then
+        # shellcheck disable=SC1090
+        source "$CONF_FILE"
+        [[ -n "${RDP_CONTAINER:-}" ]] && CONTAINER_NAME="$RDP_CONTAINER"
+        [[ -n "${RDP_DATA_VOL:-}" ]] && DATA_VOL="$RDP_DATA_VOL"
+        [[ -n "${RDP_ISO_VOL:-}" ]] && ISO_VOL="$RDP_ISO_VOL"
+    fi
+}
 
 ascii_clean() {
     printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
@@ -154,7 +171,7 @@ check_root() {
 }
 
 # ==========================================================
-# SYSTEM, OS (UBUNTU/DEBIAN/ALPINE) & HARDWARE DETECTION
+# SYSTEM, OS (UBUNTU/DEBIAN/ALPINE) & KVM DETECTION
 # ==========================================================
 get_sys_info() {
     if [[ -f /etc/os-release ]]; then
@@ -175,7 +192,6 @@ get_sys_info() {
         esac
     fi
 
-    # POSIX-safe RAM detection (works on Ubuntu, Debian & Alpine BusyBox)
     if [[ -r /proc/meminfo ]]; then
         local mem_tot_kb mem_avail_kb mem_used_gb
         mem_tot_kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
@@ -190,23 +206,15 @@ get_sys_info() {
         SYS_RAM_STR="N/A"
     fi
 
-    # POSIX-safe Free Disk (GB)
     local free_kb
     free_kb=$(df -k / 2>/dev/null | awk 'NR==2 {print $4}')
     [[ "$free_kb" =~ ^[0-9]+$ ]] && SYS_DISK_FREE_GB=$((free_kb / 1048576)) || SYS_DISK_FREE_GB=0
 
-    # CPU cores
     SYS_CPU_CORES=$(nproc 2>/dev/null || grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
     [[ "$SYS_CPU_CORES" =~ ^[0-9]+$ ]] || SYS_CPU_CORES=1
 
-    # KVM check
-    if [[ -e /dev/kvm ]]; then
-        SYS_KVM=1
-    else
-        SYS_KVM=0
-    fi
+    [[ -e /dev/kvm ]] && SYS_KVM=1 || SYS_KVM=0
 
-    # Public/Local IP (works on Alpine & Ubuntu/Debian)
     if [[ -z "$SYS_IP" ]]; then
         if command -v curl >/dev/null 2>&1; then
             SYS_IP=$(curl -4fsS --max-time 2 https://api.ipify.org 2>/dev/null)
@@ -220,13 +228,13 @@ get_sys_info() {
     fi
 }
 
-# Returns: 0 = Ready (OK), 1 = Runnable w/o KVM (Slow), 2 = Insufficient RAM/Disk
+# 0 = Ready (KVM + Specs OK), 1 = No KVM, 2 = Low RAM/Disk
 version_compat_code() {
     local min_ram="$1" min_disk="$2"
-    if ((SYS_RAM_GB < min_ram || SYS_DISK_FREE_GB < min_disk)); then
-        return 2
-    elif ((SYS_KVM == 0)); then
+    if ((SYS_KVM == 0)); then
         return 1
+    elif ((SYS_RAM_GB < min_ram || SYS_DISK_FREE_GB < min_disk)); then
+        return 2
     else
         return 0
     fi
@@ -237,9 +245,9 @@ version_compat_badge() {
     local rc=0
     version_compat_code "$min_ram" "$min_disk" || rc=$?
     case "$rc" in
-        0) printf '%s' "${G}● OK${N}" ;;
-        1) printf '%s' "${Y}▲ NO-KVM${N}" ;;
-        *) printf '%s' "${R}✕ LOW${N}" ;;
+        0) printf '%s' "${G}● KVM OK${N}" ;;
+        1) printf '%s' "${R}✕ NO KVM${N}" ;;
+        *) printf '%s' "${Y}▲ LOW SPEC${N}" ;;
     esac
 }
 
@@ -249,10 +257,6 @@ rdp_exists() {
 
 rdp_running() {
     command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' 2>/dev/null | grep -qx "$CONTAINER_NAME"
-}
-
-docker_daemon_running() {
-    command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1
 }
 
 port_in_use() {
@@ -288,7 +292,7 @@ run_step() {
 
     printf "\e[?25l"
     while kill -0 "$pid" 2>/dev/null; do
-        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-24.24s${N}" "$percent" "$label"
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-26.26s${N}" "$percent" "$label"
         idx=$(( (idx + 1) % ${#spin[@]} ))
         sleep 0.08
     done
@@ -297,10 +301,10 @@ run_step() {
     printf "\e[?25h"
 
     if [[ $rc -eq 0 ]]; then
-        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-24.24s${N}\n" "$percent" "$label"
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-26.26s${N}\n" "$percent" "$label"
         return 0
     else
-        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-24.24s${N}\n" "$percent" "${label} (Fail)"
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-26.26s${N}\n" "$percent" "${label} (Fail)"
         if [[ -s "$TMP_LOG" ]]; then
             echo -e "\n ${R}▸ Error Details:${N}"
             tail -n 10 "$TMP_LOG" | sed "s/^/   /"
@@ -325,7 +329,6 @@ install_docker_for_os() {
         fi
     fi
 
-    # Start Docker daemon (systemd on Ubuntu/Debian, OpenRC on Alpine)
     if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
         systemctl enable --now docker >/dev/null 2>&1 || true
     elif command -v rc-service >/dev/null 2>&1; then
@@ -335,10 +338,6 @@ install_docker_for_os() {
         service docker start >/dev/null 2>&1 || true
     fi
 
-    # Ensure TUN module if available
-    modprobe tun 2>/dev/null || true
-
-    # Wait briefly for Docker socket
     local tries=0
     while ! docker info >/dev/null 2>&1 && ((tries < 10)); do
         sleep 1
@@ -347,11 +346,40 @@ install_docker_for_os() {
     docker info >/dev/null 2>&1
 }
 
+_deploy_kvm_container() {
+    docker volume create "$DEPLOY_DATA_VOL" >/dev/null 2>&1 || true
+    docker volume create "$DEPLOY_ISO_VOL" >/dev/null 2>&1 || true
+
+    local args=(
+        run -d
+        --name "$DEPLOY_NAME"
+        --restart unless-stopped
+        --cap-add NET_ADMIN
+        -p "${DEPLOY_NOVNC_PORT}:6080"
+        -p "${DEPLOY_VNC_PORT}:5900"
+        -p "${DEPLOY_RDP_PORT}:3389"
+        -e "VNC_PASSWORD=${DEPLOY_PASS}"
+        -e "RAM=${DEPLOY_RAM_MB}"
+        -e "CPU=${DEPLOY_CPU}"
+        -e "DISK=${DEPLOY_DISK_GB}G"
+        -v "${DEPLOY_DATA_VOL}:/data"
+        -v "${DEPLOY_ISO_VOL}:/iso"
+    )
+
+    if ((SYS_KVM == 1)); then
+        args+=(--device /dev/kvm:/dev/kvm)
+    fi
+
+    args+=("$DEPLOY_IMAGE")
+    docker "${args[@]}"
+}
+
 # ==========================================================
-# HEADER & MAIN MENU
+# HEADER & MENU
 # ==========================================================
 show_header() {
     clear
+    load_saved_conf
     refresh_box_dims
     get_sys_info
 
@@ -367,7 +395,7 @@ show_header() {
     if ((SYS_KVM == 1)); then
         kvm_stat="${G}KVM:ON${N}"
     else
-        kvm_stat="${Y}KVM:OFF${N}"
+        kvm_stat="${R}KVM:OFF${N}"
     fi
 
     echo ""
@@ -378,7 +406,7 @@ show_header() {
         box_center "$M" "${V}${BOLD}█ █ █  █  █ ▀█ █ █ █ █ █ █ █ ▀▀█   █▀▄ █ █ █▀▀${N}"
         box_center "$M" "${B}${BOLD}▀▄▀▄▀ ▀▀▀ ▀  ▀ ▀▀  ▀▀▀ ▀▄▀▄▀ ▀▀▀   ▀ ▀ ▀▀  ▀  ${N}"
     else
-        box_center "$M" "${C}${BOLD}WINDOWS RDP${N} ${D}│${N} ${Y}${BOLD}SKA${N}"
+        box_center "$M" "${C}${BOLD}WIN KVM RDP${N} ${D}│${N} ${Y}${BOLD}SKA${N}"
     fi
     box_empty "$M"
     echo -e " ${M}╠${HR}╣${N}"
@@ -394,16 +422,16 @@ show_header() {
 show_menu() {
     refresh_box_dims
     echo -e " ${C}╔${HR}╗${N}"
-    box_split "$C" "${M}◈${N} ${W}${BOLD}WINDOWS RDP CONTROL${N}" "${D}[ SPARK TECH | SKA ]${N}"
+    box_split "$C" "${M}◈${N} ${W}${BOLD}WINDOWS KVM RDP PANEL${N}" "${D}[ SPARK TECH | SKA ]${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}Install Windows RDP${N}" "${D}Win 7/8.1/10/11 & Server${N}"
-    box_split "$C" " ${C}${BOLD}[2]${N} ${C}▸${N} ${W}Check Available Versions${N}" "${D}OS, KVM, RAM & Disk Scan${N}"
+    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}Install Windows RDP (KVM)${N}" "${D}noVNC 6080 • VNC 5900 • RDP 3389${N}"
+    box_split "$C" " ${C}${BOLD}[2]${N} ${C}▸${N} ${W}Check KVM & Available OS${N}" "${D}OS, /dev/kvm, RAM & Disk Scan${N}"
     box_split "$C" " ${G}${BOLD}[3]${N} ${G}▸${N} ${W}Start Windows RDP${N}" "${D}docker start ${CONTAINER_NAME}${N}"
     box_split "$C" " ${Y}${BOLD}[4]${N} ${Y}▸${N} ${W}Stop Windows RDP${N}" "${D}docker stop ${CONTAINER_NAME}${N}"
     box_split "$C" " ${B}${BOLD}[5]${N} ${B}▸${N} ${W}Restart Windows RDP${N}" "${D}docker restart ${CONTAINER_NAME}${N}"
-    box_split "$C" " ${V}${BOLD}[6]${N} ${V}▸${N} ${W}Connection Info & Logs${N}" "${D}RDP/VNC Login + Live Logs${N}"
-    box_split "$C" " ${R}${BOLD}[7]${N} ${R}▸${N} ${W}Uninstall Windows RDP${N}" "${D}Remove Container & Disk${N}"
+    box_split "$C" " ${V}${BOLD}[6]${N} ${V}▸${N} ${W}Connection Info & Logs${N}" "${D}noVNC/VNC/RDP + Live Logs${N}"
+    box_split "$C" " ${R}${BOLD}[7]${N} ${R}▸${N} ${W}Uninstall Windows RDP${N}" "${D}Remove Container & Volumes${N}"
     box_empty "$C"
     box_divider "$C"
     box_split "$C" " ${D}${BOLD}[0]${N} ${D}▸${N} ${D}Exit Panel${N}" "${D}Close Session${N}"
@@ -411,11 +439,11 @@ show_menu() {
 }
 
 # ==========================================================
-# SYSTEM & AVAILABLE VERSIONS SCANNER
+# KVM & AVAILABILITY REPORT
 # ==========================================================
 show_compatibility_report() {
     show_header
-    local os_badge kvm_badge ready_cnt=0 slow_cnt=0 low_cnt=0
+    local os_badge kvm_badge
 
     if ((SYS_OS_SUPPORTED == 1)); then
         os_badge="${G}● SUPPORTED (${SYS_OS_NAME})${N}"
@@ -424,55 +452,58 @@ show_compatibility_report() {
     fi
 
     if ((SYS_KVM == 1)); then
-        kvm_badge="${G}● ENABLED (/dev/kvm)${N}"
+        kvm_badge="${G}● ENABLED (/dev/kvm ready)${N}"
     else
-        kvm_badge="${Y}▲ DISABLED (Software Emulation)${N}"
+        kvm_badge="${R}✕ MISSING (/dev/kvm not found)${N}"
     fi
 
     echo -e " ${V}╔${HR}╗${N}"
-    box_split "$V" "${M}◈${N} ${W}${BOLD}SYSTEM & VERSION AVAILABILITY${N}" "${D}Ubuntu/Debian/Alpine${N}"
+    box_split "$V" "${M}◈${N} ${W}${BOLD}KVM & IMAGE AVAILABILITY${N}" "${D}Ubuntu/Debian/Alpine${N}"
     echo -e " ${V}╠${HR}╣${N}"
     box_row "$V" " ${D}Host OS   :${N} ${os_badge}"
-    box_row "$V" " ${D}KVM Accel :${N} ${kvm_badge}"
+    box_row "$V" " ${D}KVM Device:${N} ${kvm_badge}"
     box_row "$V" " ${D}Hardware  :${N} ${C}${SYS_CPU_CORES} vCPU${N} ${D}│${N} ${C}${SYS_RAM_GB} GB RAM${N} ${D}│${N} ${Y}${SYS_DISK_FREE_GB} GB Free Disk${N}"
     echo -e " ${V}╠${HR}╣${N}"
 
-    local i line v_name v_tag v_ram v_disk v_cat badge rc
-    for i in "${!WIN_VERSIONS[@]}"; do
-        line="${WIN_VERSIONS[$i]}"
-        IFS='|' read -r v_name v_tag v_ram v_disk v_cat <<< "$line"
-        rc=0
-        version_compat_code "$v_ram" "$v_disk" || rc=$?
-        case "$rc" in
-            0) ((ready_cnt++)) ;;
-            1) ((slow_cnt++)) ;;
-            *) ((low_cnt++)) ;;
-        esac
+    local i line v_name v_img v_ram v_disk badge
+    for i in "${!WIN_IMAGES[@]}"; do
+        line="${WIN_IMAGES[$i]}"
+        IFS='|' read -r v_name v_img v_ram v_disk <<< "$line"
         badge=$(version_compat_badge "$v_ram" "$v_disk")
         box_split "$V" " ${C}$(printf '%02d' $((i + 1)))${N} ${W}${v_name}${N}" "${D}${v_ram}G/${v_disk}G${N} ${badge}"
     done
 
-    echo -e " ${V}╠${HR}╣${N}"
-    box_center "$V" "${G}● Ready: ${ready_cnt}${N}  ${D}│${N}  ${Y}▲ No-KVM: ${slow_cnt}${N}  ${D}│${N}  ${R}✕ Low Spec: ${low_cnt}${N}"
     echo -e " ${V}╚${HR}╝${N}\n"
 }
 
 # ==========================================================
-# INSTALL WINDOWS RDP (MULTI-VERSION SELECTOR)
+# INSTALL WINDOWS KVM DOCKER RDP
 # ==========================================================
 install_windows_rdp() {
     show_header
-    local total=${#WIN_VERSIONS[@]}
+    local total=${#WIN_IMAGES[@]}
+
+    if ((SYS_KVM == 0)); then
+        echo -e " ${R}╔${HR}╗${N}"
+        box_center "$R" "${R}${BOLD}✕ WARNING: /dev/kvm NOT DETECTED ON THIS VPS${N}"
+        box_center "$R" "${D}KVM virtualization is required for --device /dev/kvm:/dev/kvm${N}"
+        echo -e " ${R}╚${HR}╝${N}\n"
+        echo -ne " ${Y}▸ ${W}Continue without /dev/kvm anyway? ${D}(y/N)${W}: ${R}"
+        read -r skip_kvm
+        printf "${N}"
+        [[ ! "$skip_kvm" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
+        echo ""
+    fi
 
     echo -e " ${C}╔${HR}╗${N}"
-    box_split "$C" "${M}◈${N} ${W}${BOLD}SELECT WINDOWS VERSION${N}" "${D}OS: ${SYS_OS_NAME}${N}"
+    box_split "$C" "${M}◈${N} ${W}${BOLD}SELECT WINDOWS DOCKER IMAGE${N}" "${D}KVM Docker Mode${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
 
-    local i line v_name v_tag v_ram v_disk v_cat badge num
-    for i in "${!WIN_VERSIONS[@]}"; do
-        line="${WIN_VERSIONS[$i]}"
-        IFS='|' read -r v_name v_tag v_ram v_disk v_cat <<< "$line"
+    local i line v_name v_img v_ram v_disk badge num
+    for i in "${!WIN_IMAGES[@]}"; do
+        line="${WIN_IMAGES[$i]}"
+        IFS='|' read -r v_name v_img v_ram v_disk <<< "$line"
         num=$(printf '%02d' $((i + 1)))
         badge=$(version_compat_badge "$v_ram" "$v_disk")
         if ((INNER_W >= 54)); then
@@ -484,84 +515,95 @@ install_windows_rdp() {
 
     box_empty "$C"
     box_divider "$C"
-    box_split "$C" " ${D}${BOLD}[0]${N} ${D}▸ Back to Main Menu${N}" "${G}●${D}=OK ${Y}▲${D}=NoKVM ${R}✕${D}=Low${N}"
+    box_split "$C" " ${D}${BOLD}[0]${N} ${D}▸ Back to Main Menu${N}" "${G}●${D}=KVM OK ${Y}▲${D}=Low ${R}✕${D}=NoKVM${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
 
-    echo -e " ${C}╔═[${M}${BOLD}SELECT OS${N}${C}]═[${D}0-${total}${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}SELECT IMAGE${N}${C}]═[${D}0-${total}${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r v_opt
     printf "${N}"
 
     [[ "$v_opt" == "0" || -z "$v_opt" ]] && return 0
     if [[ ! "$v_opt" =~ ^[0-9]+$ ]] || ((10#$v_opt < 1 || 10#$v_opt > total)); then
-        echo -e "\n ${R}✕ Invalid version selection!${N}"
+        echo -e "\n ${R}✕ Invalid selection!${N}"
         return 1
     fi
 
     local idx=$((10#$v_opt - 1))
-    IFS='|' read -r v_name v_tag v_ram v_disk v_cat <<< "${WIN_VERSIONS[$idx]}"
+    IFS='|' read -r v_name v_img v_ram v_disk <<< "${WIN_IMAGES[$idx]}"
 
-    local rc=0
-    version_compat_code "$v_ram" "$v_disk" || rc=$?
-    if ((rc == 2)); then
-        echo -e "\n ${R}▸ WARNING:${N} ${W}${v_name} recommends at least ${Y}${v_ram}G RAM${W} & ${Y}${v_disk}G Free Disk${W}.${N}"
-        echo -e " ${D}  Your VPS currently has ${SYS_RAM_GB}G RAM and ${SYS_DISK_FREE_GB}G Free Disk.${N}"
-        echo -ne " ${Y}▸ ${W}Continue anyway? ${D}(y/N)${W}: ${R}"
-        read -r force_low
+    if [[ "$v_img" == "CUSTOM" ]]; then
+        echo -ne "\n ${C}▸ ${W}Enter Docker Image ${D}(e.g. hopingboyz/win10)${W}: ${C}"
+        read -r v_img
         printf "${N}"
-        [[ ! "$force_low" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
-    elif ((rc == 1)); then
-        echo -e "\n ${Y}▸ NOTE:${N} ${W}/dev/kvm not detected. Running in software emulation mode (slower).${N}"
+        v_img=$(ascii_clean "$v_img")
+        [[ -z "$v_img" ]] && { echo -e "\n ${R}✕ Image name cannot be empty!${N}"; return 1; }
+        v_name="Custom (${v_img})"
     fi
 
-    # Smart Defaults based on Host Resources
-    local def_ram=$((SYS_RAM_GB / 2))
-    ((def_ram < v_ram)) && def_ram=$v_ram
-    ((def_ram >= SYS_RAM_GB && SYS_RAM_GB > 1)) && def_ram=$((SYS_RAM_GB - 1))
-    ((def_ram < 1)) && def_ram=1
+    # Smart defaults
+    local def_ram_gb=$((SYS_RAM_GB / 2))
+    ((def_ram_gb < v_ram)) && def_ram_gb=$v_ram
+    ((def_ram_gb >= SYS_RAM_GB && SYS_RAM_GB > 1)) && def_ram_gb=$((SYS_RAM_GB - 1))
+    ((def_ram_gb < 1)) && def_ram_gb=1
 
-    local def_cpu=$((SYS_CPU_CORES))
-    ((def_cpu > 4)) && def_cpu=4
+    local def_cpu=$SYS_CPU_CORES
+    ((def_cpu > 8)) && def_cpu=8
     ((def_cpu < 1)) && def_cpu=1
 
-    local def_disk="$v_disk"
+    local def_disk=$v_disk
     local max_safe_disk=$((SYS_DISK_FREE_GB - 4))
     ((max_safe_disk >= 20 && def_disk > max_safe_disk)) && def_disk=$max_safe_disk
 
-    echo -e "\n ${M}━━━ Configuring ${W}${BOLD}${v_name}${N} ${D}(Tag: ${v_tag})${M} ━━━${N}\n"
+    echo -e "\n ${M}━━━ Configuring ${W}${BOLD}${v_name}${N} ${M}━━━${N}\n"
 
-    echo -ne " ${C}▸ ${W}RAM Size in GB ${D}[Default: ${def_ram}]${W}: ${C}"
+    echo -ne " ${C}▸ ${W}Container Name ${D}[Default: spark-rdp]${W}: ${C}"
+    read -r inp_name
+    printf "${N}"
+    inp_name=$(printf '%s' "${inp_name:-spark-rdp}" | tr -cd 'a-zA-Z0-9_.-')
+    [[ -z "$inp_name" ]] && inp_name="spark-rdp"
+
+    echo -ne " ${C}▸ ${W}RAM in GB or MB ${D}[Default: ${def_ram_gb}G = $((def_ram_gb * 1024)) MB]${W}: ${C}"
     read -r inp_ram
     printf "${N}"
-    inp_ram=$(ascii_clean "${inp_ram:-$def_ram}")
-    inp_ram="${inp_ram//[^0-9]/}"
-    [[ -z "$inp_ram" || "$inp_ram" -lt 1 ]] && inp_ram="$def_ram"
+    inp_ram=$(printf '%s' "${inp_ram:-$def_ram_gb}" | tr -cd '0-9')
+    [[ -z "$inp_ram" || "$inp_ram" -lt 1 ]] && inp_ram="$def_ram_gb"
+    local ram_mb
+    if ((inp_ram <= 256)); then
+        ram_mb=$((inp_ram * 1024))
+    else
+        ram_mb=$inp_ram
+    fi
 
     echo -ne " ${C}▸ ${W}CPU Cores ${D}[Default: ${def_cpu}]${W}: ${C}"
     read -r inp_cpu
     printf "${N}"
-    inp_cpu=$(ascii_clean "${inp_cpu:-$def_cpu}")
-    inp_cpu="${inp_cpu//[^0-9]/}"
+    inp_cpu=$(printf '%s' "${inp_cpu:-$def_cpu}" | tr -cd '0-9')
     [[ -z "$inp_cpu" || "$inp_cpu" -lt 1 ]] && inp_cpu="$def_cpu"
 
     echo -ne " ${C}▸ ${W}Disk Size in GB ${D}[Default: ${def_disk}]${W}: ${C}"
     read -r inp_disk
     printf "${N}"
-    inp_disk=$(ascii_clean "${inp_disk:-$def_disk}")
-    inp_disk="${inp_disk//[^0-9]/}"
+    inp_disk=$(printf '%s' "${inp_disk:-$def_disk}" | tr -cd '0-9')
     [[ -z "$inp_disk" || "$inp_disk" -lt 16 ]] && inp_disk="$def_disk"
 
-    echo -ne " ${C}▸ ${W}RDP Username ${D}[Default: Admin]${W}: ${C}"
-    read -r inp_user
-    printf "${N}"
-    inp_user=$(ascii_clean "${inp_user:-Admin}")
-    [[ -z "$inp_user" || "${inp_user,,}" == "administrator" ]] && inp_user="Admin"
-
-    echo -ne " ${C}▸ ${W}RDP Password ${D}[Default: Skanet@123]${W}: ${C}"
+    echo -ne " ${C}▸ ${W}VNC Password ${D}[Default: admin123]${W}: ${C}"
     read -r inp_pass
     printf "${N}"
-    inp_pass=$(ascii_clean "${inp_pass:-Skanet@123}")
-    [[ -z "$inp_pass" ]] && inp_pass="Skanet@123"
+    inp_pass=$(ascii_clean "${inp_pass:-admin123}")
+    [[ -z "$inp_pass" ]] && inp_pass="admin123"
+
+    echo -ne " ${C}▸ ${W}noVNC Web Port ${D}[Default: 6080]${W}: ${C}"
+    read -r novnc_port
+    printf "${N}"
+    novnc_port=$(ascii_clean "${novnc_port:-6080}")
+    [[ ! "$novnc_port" =~ ^[0-9]+$ || "$novnc_port" -lt 1 || "$novnc_port" -gt 65535 ]] && novnc_port="6080"
+
+    echo -ne " ${C}▸ ${W}VNC Port ${D}[Default: 5900]${W}: ${C}"
+    read -r vnc_port
+    printf "${N}"
+    vnc_port=$(ascii_clean "${vnc_port:-5900}")
+    [[ ! "$vnc_port" =~ ^[0-9]+$ || "$vnc_port" -lt 1 || "$vnc_port" -gt 65535 ]] && vnc_port="5900"
 
     echo -ne " ${C}▸ ${W}RDP Port ${D}[Default: 3389]${W}: ${C}"
     read -r rdp_port
@@ -569,117 +611,100 @@ install_windows_rdp() {
     rdp_port=$(ascii_clean "${rdp_port:-3389}")
     [[ ! "$rdp_port" =~ ^[0-9]+$ || "$rdp_port" -lt 1 || "$rdp_port" -gt 65535 ]] && rdp_port="3389"
 
-    echo -ne " ${C}▸ ${W}Web VNC Port ${D}[Default: 8006]${W}: ${C}"
-    read -r web_port
-    printf "${N}"
-    web_port=$(ascii_clean "${web_port:-8006}")
-    [[ ! "$web_port" =~ ^[0-9]+$ || "$web_port" -lt 1 || "$web_port" -gt 65535 ]] && web_port="8006"
+    local data_vol="${inp_name}_data"
+    local iso_vol="${inp_name}_iso"
 
-    if rdp_exists; then
-        echo -ne "\n ${Y}▸ ${W}Existing '${CONTAINER_NAME}' container found. Replace it? ${D}(y/N)${W}: ${G}"
+    if command -v docker >/dev/null 2>&1 && docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx "$inp_name"; then
+        echo -ne "\n ${Y}▸ ${W}Container '${inp_name}' already exists. Replace it? ${D}(y/N)${W}: ${G}"
         read -r reconf
         printf "${N}"
         [[ ! "$reconf" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
-        docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true
+        docker rm -f "$inp_name" >/dev/null 2>&1 || true
     fi
 
-    if port_in_use "$rdp_port"; then
-        echo -e "\n ${R}✕ RDP Port ${rdp_port} is already in use! Choose another port.${N}"
-        return 1
-    fi
-    if port_in_use "$web_port"; then
-        echo -e "\n ${R}✕ Web VNC Port ${web_port} is already in use! Choose another port.${N}"
-        return 1
-    fi
+    for p_chk in "$novnc_port" "$vnc_port" "$rdp_port"; do
+        if port_in_use "$p_chk"; then
+            echo -e "\n ${R}✕ Port ${p_chk} is already in use! Choose another port.${N}"
+            return 1
+        fi
+    done
+
+    DEPLOY_IMAGE="$v_img"
+    DEPLOY_NAME="$inp_name"
+    DEPLOY_DATA_VOL="$data_vol"
+    DEPLOY_ISO_VOL="$iso_vol"
+    DEPLOY_NOVNC_PORT="$novnc_port"
+    DEPLOY_VNC_PORT="$vnc_port"
+    DEPLOY_RDP_PORT="$rdp_port"
+    DEPLOY_PASS="$inp_pass"
+    DEPLOY_RAM_MB="$ram_mb"
+    DEPLOY_CPU="$inp_cpu"
+    DEPLOY_DISK_GB="$inp_disk"
 
     echo ""
     run_step 1 3 "Setting up Docker (${SYS_OS_NAME})" install_docker_for_os || return 1
-    run_step 2 3 "Pulling Windows RDP image" docker pull "$IMAGE_NAME" || return 1
+    run_step 2 3 "Pulling ${v_img}" docker pull "$v_img" || return 1
+    run_step 3 3 "Launching ${inp_name} (KVM)" _deploy_kvm_container || return 1
 
-    # Build docker run command
-    local docker_args=(
-        run -d
-        --name "$CONTAINER_NAME"
-        --restart unless-stopped
-        --stop-timeout 120
-        --cap-add NET_ADMIN
-        -p "${web_port}:8006"
-        -p "${rdp_port}:3389/tcp"
-        -p "${rdp_port}:3389/udp"
-        -v "${VOLUME_NAME}:/storage"
-        -e "VERSION=${v_tag}"
-        -e "RAM_SIZE=${inp_ram}G"
-        -e "CPU_CORES=${inp_cpu}"
-        -e "DISK_SIZE=${inp_disk}G"
-        -e "USERNAME=${inp_user}"
-        -e "PASSWORD=${inp_pass}"
-    )
-
-    if ((SYS_KVM == 1)); then
-        docker_args+=(--device /dev/kvm)
-    else
-        docker_args+=(-e "KVM=N")
-    fi
-    [[ -e /dev/net/tun ]] && docker_args+=(--device /dev/net/tun)
-    docker_args+=("$IMAGE_NAME")
-
-    run_step 3 3 "Launching ${v_name}" bash -c "
-        docker volume create '${VOLUME_NAME}' >/dev/null 2>&1 || true
-        docker $(printf '%q ' "${docker_args[@]}")
-    " || return 1
+    CONTAINER_NAME="$inp_name"
+    DATA_VOL="$data_vol"
+    ISO_VOL="$iso_vol"
 
     cat <<EOF > "$CONF_FILE"
 WIN_NAME="${v_name}"
-WIN_TAG="${v_tag}"
-WIN_RAM="${inp_ram}G"
+WIN_IMAGE="${v_img}"
+RDP_CONTAINER="${inp_name}"
+RDP_DATA_VOL="${data_vol}"
+RDP_ISO_VOL="${iso_vol}"
+WIN_RAM_MB="${ram_mb}"
 WIN_CPU="${inp_cpu}"
 WIN_DISK="${inp_disk}G"
-WIN_USER="${inp_user}"
-WIN_PASS="${inp_pass}"
+VNC_PASS="${inp_pass}"
+NOVNC_PORT="${novnc_port}"
+VNC_PORT="${vnc_port}"
 RDP_PORT="${rdp_port}"
-WEB_PORT="${web_port}"
 EOF
     chmod 600 "$CONF_FILE"
 
     refresh_box_dims
     echo ""
     echo -e " ${G}╔${HR}╗${N}"
-    box_center "$G" "${G}${BOLD}✓ WINDOWS RDP DEPLOYED${N}"
+    box_center "$G" "${G}${BOLD}✓ WINDOWS KVM RDP DEPLOYED${N}"
     echo -e " ${G}╠${HR}╣${N}"
-    box_row "$G" " ${C}▸${N} ${D}OS Version :${N} ${W}${BOLD}${v_name}${N} ${D}(${inp_ram}G RAM / ${inp_cpu} CPU / ${inp_disk}G Disk)${N}"
-    box_row "$G" " ${C}▸${N} ${D}Web Viewer :${N} ${C}${BOLD}http://${SYS_IP}:${web_port}${N}"
-    box_row "$G" " ${C}▸${N} ${D}RDP Client :${N} ${W}${BOLD}${SYS_IP}:${rdp_port}${N}"
-    box_row "$G" " ${C}▸${N} ${D}Username   :${N} ${G}${inp_user}${N}   ${D}Password:${N} ${Y}${inp_pass}${N}"
-    box_divider "$G"
-    box_row "$G" " ${Y}▸${N} ${D}First boot downloads & installs Windows automatically (watch Web Viewer).${N}"
+    box_row "$G" " ${C}▸${N} ${D}Container :${N} ${W}${BOLD}${inp_name}${N} ${D}(${v_img})${N}"
+    box_row "$G" " ${C}▸${N} ${D}Specs     :${N} ${C}${ram_mb} MB RAM${N} ${D}│${N} ${C}${inp_cpu} CPU${N} ${D}│${N} ${Y}${inp_disk}G Disk${N}"
+    box_row "$G" " ${C}▸${N} ${D}noVNC Web :${N} ${C}${BOLD}http://${SYS_IP}:${novnc_port}${N}"
+    box_row "$G" " ${C}▸${N} ${D}VNC Client:${N} ${W}${SYS_IP}:${vnc_port}${N}   ${D}Password:${N} ${Y}${inp_pass}${N}"
+    box_row "$G" " ${C}▸${N} ${D}RDP Client:${N} ${W}${BOLD}${SYS_IP}:${rdp_port}${N}"
+    box_row "$G" " ${C}▸${N} ${D}Volumes   :${N} ${D}${data_vol}:/data  │  ${iso_vol}:/iso${N}"
     echo -e " ${G}╚${HR}╝${N}"
 }
 
 start_rdp() {
     echo ""
     if ! rdp_exists; then
-        echo -e " ${R}✕ Windows RDP is not installed! Choose [1] first.${N}"
+        echo -e " ${R}✕ Container '${CONTAINER_NAME}' not found! Choose [1] first.${N}"
         return 1
     fi
-    run_step 1 1 "Starting Windows RDP" docker start "$CONTAINER_NAME"
+    run_step 1 1 "Starting ${CONTAINER_NAME}" docker start "$CONTAINER_NAME"
 }
 
 stop_rdp() {
     echo ""
     if ! rdp_exists; then
-        echo -e " ${R}✕ Windows RDP is not installed!${N}"
+        echo -e " ${R}✕ Container '${CONTAINER_NAME}' not found!${N}"
         return 1
     fi
-    run_step 1 1 "Stopping Windows RDP" docker stop -t 60 "$CONTAINER_NAME"
+    run_step 1 1 "Stopping ${CONTAINER_NAME}" docker stop -t 60 "$CONTAINER_NAME"
 }
 
 restart_rdp() {
     echo ""
     if ! rdp_exists; then
-        echo -e " ${R}✕ Windows RDP is not installed!${N}"
+        echo -e " ${R}✕ Container '${CONTAINER_NAME}' not found!${N}"
         return 1
     fi
-    run_step 1 1 "Restarting Windows RDP" docker restart -t 60 "$CONTAINER_NAME"
+    run_step 1 1 "Restarting ${CONTAINER_NAME}" docker restart -t 60 "$CONTAINER_NAME"
 }
 
 show_info_and_logs() {
@@ -688,12 +713,13 @@ show_info_and_logs() {
         # shellcheck disable=SC1090
         source "$CONF_FILE"
         echo -e " ${C}╔${HR}╗${N}"
-        box_center "$C" "${W}${BOLD}WINDOWS RDP CONNECTION DETAILS${N}"
+        box_center "$C" "${W}${BOLD}WINDOWS KVM RDP DETAILS${N}"
         echo -e " ${C}╠${HR}╣${N}"
-        box_row "$C" " ${D}OS Version :${N} ${W}${WIN_NAME:-Unknown}${N} ${D}(${WIN_RAM:-?}, ${WIN_CPU:-?} CPU, ${WIN_DISK:-?})${N}"
-        box_row "$C" " ${D}Web Viewer :${N} ${C}http://${SYS_IP}:${WEB_PORT:-8006}${N}"
-        box_row "$C" " ${D}RDP Host   :${N} ${W}${SYS_IP}:${RDP_PORT:-3389}${N}"
-        box_row "$C" " ${D}Login      :${N} ${G}${WIN_USER:-Admin}${N} ${D}/${N} ${Y}${WIN_PASS:-N/A}${N}"
+        box_row "$C" " ${D}Container :${N} ${W}${RDP_CONTAINER:-$CONTAINER_NAME}${N} ${D}(${WIN_IMAGE:-unknown})${N}"
+        box_row "$C" " ${D}Specs     :${N} ${C}${WIN_RAM_MB:-?} MB${N} ${D}│${N} ${C}${WIN_CPU:-?} CPU${N} ${D}│${N} ${Y}${WIN_DISK:-?}${N}"
+        box_row "$C" " ${D}noVNC Web :${N} ${C}http://${SYS_IP}:${NOVNC_PORT:-6080}${N}"
+        box_row "$C" " ${D}VNC Host  :${N} ${W}${SYS_IP}:${VNC_PORT:-5900}${N}   ${D}Pass:${N} ${Y}${VNC_PASS:-admin123}${N}"
+        box_row "$C" " ${D}RDP Host  :${N} ${W}${SYS_IP}:${RDP_PORT:-3389}${N}"
         echo -e " ${C}╚${HR}╝${N}\n"
     else
         echo -e " ${Y}▸ No saved RDP config found yet.${N}\n"
@@ -704,7 +730,7 @@ show_info_and_logs() {
         return 1
     fi
 
-    echo -e " ${C}▸${N} ${W}Streaming live container logs ${D}(Press Ctrl+C to return to menu)...${N}\n"
+    echo -e " ${C}▸${N} ${W}Streaming live logs ${D}(Press Ctrl+C to return to menu)...${N}\n"
     trap 'echo ""' INT
     docker logs --tail 60 -f "$CONTAINER_NAME" || true
     trap 'cleanup; echo ""; exit 0' INT TERM
@@ -717,28 +743,28 @@ uninstall_rdp() {
         return 0
     fi
 
-    echo -ne " ${R}▸ ${W}Remove Windows RDP container? ${D}(y/N)${W}: ${R}"
+    echo -ne " ${R}▸ ${W}Remove container '${CONTAINER_NAME}'? ${D}(y/N)${W}: ${R}"
     read -r confirm
     printf "${N}"
     [[ ! "$confirm" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
 
-    echo -ne " ${Y}▸ ${W}Also wipe Windows virtual disk volume '${VOLUME_NAME}'? ${D}(y/N)${W}: ${R}"
+    echo -ne " ${Y}▸ ${W}Also wipe volumes '${DATA_VOL}' & '${ISO_VOL}'? ${D}(y/N)${W}: ${R}"
     read -r del_vol
     printf "${N}\n"
 
-    run_step 1 1 "Removing Windows RDP" bash -c "
+    run_step 1 1 "Removing ${CONTAINER_NAME}" bash -c "
         docker rm -f '${CONTAINER_NAME}' >/dev/null 2>&1 || true
         rm -f '${CONF_FILE}'
         if [[ '${del_vol,,}' == 'y' ]]; then
-            docker volume rm '${VOLUME_NAME}' >/dev/null 2>&1 || true
+            docker volume rm '${DATA_VOL}' '${ISO_VOL}' >/dev/null 2>&1 || true
         fi
     " || return 1
 
-    echo -e "\n ${G}✓ Windows RDP uninstalled successfully.${N}"
+    echo -e "\n ${G}✓ Windows KVM RDP uninstalled successfully.${N}"
 }
 
 # ==========================================================
-# INITIALIZE & MAIN LOOP
+# MAIN LOOP
 # ==========================================================
 check_root
 
@@ -746,7 +772,7 @@ while true; do
     show_header
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}WIN RDP${N}${C}]═[${D}SELECT 0-7${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}WIN KVM RDP${N}${C}]═[${D}SELECT 0-7${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r opt
     printf "${N}"
@@ -787,7 +813,7 @@ while true; do
             read -rp " Press Enter to return to menu..."
             ;;
         0|q|Q|exit)
-            echo -e "\n ${C}Thank you for using ${W}${BOLD}WINDOWS RDP PANEL ${M}|${Y} SPARK TECH | SKA${N}\n"
+            echo -e "\n ${C}Thank you for using ${W}${BOLD}WIN KVM RDP PANEL ${M}|${Y} SPARK TECH | SKA${N}\n"
             exit 0
             ;;
         *)
