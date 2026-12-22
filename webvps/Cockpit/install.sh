@@ -31,6 +31,8 @@ SYS_RAM=""
 SYS_IP=""
 SYS_KVM=0
 COCKPIT_PORT="9090"
+COCKPIT_DOMAIN=""
+DEPLOY_DOMAIN=""
 COCKPIT_FILES_LOCAL="/usr/local/share/cockpit/files"
 BOX_W=68
 INNER_W=66
@@ -39,6 +41,17 @@ THIN=""
 
 ascii_clean() {
     printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
+}
+
+sanitize_domain() {
+    local d
+    d=$(ascii_clean "$1")
+    d="${d#http://}"
+    d="${d#https://}"
+    d="${d%%/*}"
+    d="${d%%:*}"
+    d="${d// /}"
+    printf '%s' "$d"
 }
 
 repeat_str() {
@@ -185,6 +198,16 @@ detect_port() {
     [[ "$p" =~ ^[0-9]+$ ]] && printf '%s' "$p" || printf '9090'
 }
 
+detect_domain() {
+    local dom=""
+    if [[ -f /etc/cockpit/cockpit.conf ]]; then
+        dom=$(awk -F= '/^[[:space:]]*Origins[[:space:]]*=/ {print $2; exit}' /etc/cockpit/cockpit.conf 2>/dev/null \
+            | tr ' ' '\n' | grep -E '^https://' | grep -vE '^https://([0-9]{1,3}\.){3}[0-9]{1,3}' | head -n 1 \
+            | sed -E 's|^https?://||; s|/.*||; s|:.*||')
+    fi
+    printf '%s' "$(ascii_clean "$dom")"
+}
+
 port_in_use() {
     local port="$1"
     if command -v ss >/dev/null 2>&1; then
@@ -212,6 +235,7 @@ count_vms_all() {
 
 get_sys_info() {
     COCKPIT_PORT=$(detect_port)
+    COCKPIT_DOMAIN=$(detect_domain)
     [[ -e /dev/kvm ]] && SYS_KVM=1 || SYS_KVM=0
 
     if [[ -z "$SYS_IP" ]]; then
@@ -293,7 +317,7 @@ show_header() {
     refresh_box_dims
     get_sys_info
 
-    local ck_stat lv_stat files_stat kvm_stat vm_run vm_all
+    local ck_stat lv_stat files_stat kvm_stat vm_run vm_all dom_disp
     ck_stat=$(svc_badge cockpit.socket)
     lv_stat=$(svc_badge libvirtd)
     vm_run=$(count_vms_running)
@@ -305,6 +329,7 @@ show_header() {
         files_stat="${D}Not Installed${N}"
     fi
     ((SYS_KVM == 1)) && kvm_stat="${G}KVM:ON${N}" || kvm_stat="${R}KVM:OFF${N}"
+    [[ -n "$COCKPIT_DOMAIN" ]] && dom_disp="${C}${COCKPIT_DOMAIN}${N}" || dom_disp="${D}Not Set${N}"
 
     echo ""
     echo -e " ${M}╔${HR}╗${N}"
@@ -320,26 +345,139 @@ show_header() {
     echo -e " ${M}╠${HR}╣${N}"
     box_split "$M" " ${D}Cockpit :${N} ${ck_stat}" "${D}Port :${N} ${C}${COCKPIT_PORT}${N} ${D}│${N} ${kvm_stat}"
     box_split "$M" " ${D}Libvirt :${N} ${lv_stat}" "${D}VMs  :${N} ${G}${vm_run}${N}${D}/${Y}${vm_all}${N} ${D}│${N} ${D}Files:${N} ${files_stat}"
-    box_split "$M" " ${D}System  :${N} ${W}${SYS_OS}${N} ${D}│${N} ${C}${SYS_RAM}${N}" "${D}IP   :${N} ${C}${SYS_IP}${N}"
+    box_split "$M" " ${D}Domain  :${N} ${dom_disp}" "${D}IP   :${N} ${C}${SYS_IP}${N}"
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
 show_menu() {
     refresh_box_dims
+    local dom_hint
+    [[ -n "$COCKPIT_DOMAIN" ]] && dom_hint="${C}${COCKPIT_DOMAIN}${N}" || dom_hint="${D}Cloudflare Tunnel / Proxy${N}"
+
     echo -e " ${C}╔${HR}╗${N}"
     box_split "$C" "${M}◈${N} ${W}${BOLD}COCKPIT + KVM CONTROL PANEL${N}" "${D}[ SPARK TECH | SKA ]${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}Install Full Stack${N}" "${D}Cockpit + KVM + Machines + Files${N}"
+    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}Install Full Stack${N}" "${D}Domain + Cockpit + KVM + Files${N}"
     box_split "$C" " ${C}${BOLD}[2]${N} ${C}▸${N} ${W}Install Component${N}" "${D}Pick Cockpit / KVM / Files${N}"
     box_split "$C" " ${Y}${BOLD}[3]${N} ${Y}▸${N} ${W}Change Cockpit Port${N}" "${D}Current Port: ${COCKPIT_PORT}${N}"
-    box_split "$C" " ${B}${BOLD}[4]${N} ${B}▸${N} ${W}Service Controls${N}" "${D}Start / Stop / Restart Services${N}"
-    box_split "$C" " ${V}${BOLD}[5]${N} ${V}▸${N} ${W}Full Status & VM List${N}" "${D}Web URL + Packages + VMs${N}"
-    box_split "$C" " ${R}${BOLD}[6]${N} ${R}▸${N} ${W}Uninstall Components${N}" "${D}Remove Single or Full Stack${N}"
+    box_split "$C" " ${M}${BOLD}[4]${N} ${M}▸${N} ${W}Set / Change Domain${N}" "${dom_hint}"
+    box_split "$C" " ${B}${BOLD}[5]${N} ${B}▸${N} ${W}Service Controls${N}" "${D}Start / Stop / Restart Services${N}"
+    box_split "$C" " ${V}${BOLD}[6]${N} ${V}▸${N} ${W}Full Status & VM List${N}" "${D}URLs + Packages + VMs${N}"
+    box_split "$C" " ${R}${BOLD}[7]${N} ${R}▸${N} ${W}Uninstall Components${N}" "${D}Remove Single or Full Stack${N}"
     box_empty "$C"
     box_divider "$C"
     box_split "$C" " ${D}${BOLD}[0]${N} ${D}▸${N} ${D}Exit Control Panel${N}" "${D}Close Session${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
+}
+
+# ==========================================================
+# DOMAIN CONFIGURATION
+# ==========================================================
+_apply_domain_config() {
+    local dom="$1"
+    local port
+    port=$(detect_port)
+
+    mkdir -p /etc/cockpit
+    if [[ -n "$dom" ]]; then
+        cat <<EOF > /etc/cockpit/cockpit.conf
+[WebService]
+Origins = https://${dom} wss://${dom} https://${SYS_IP}:${port} wss://${SYS_IP}:${port}
+ProtocolHeader = X-Forwarded-Proto
+AllowUnencrypted = true
+EOF
+    else
+        rm -f /etc/cockpit/cockpit.conf
+    fi
+    systemctl restart cockpit.socket 2>/dev/null || true
+}
+
+prompt_domain_before_install() {
+    local current_dom raw_dom
+    current_dom=$(detect_domain)
+    DEPLOY_DOMAIN=""
+
+    refresh_box_dims
+    echo ""
+    echo -e " ${C}╔${HR}╗${N}"
+    box_split "$C" "${M}◈${N} ${W}${BOLD}DOMAIN SETUP (BEFORE INSTALL)${N}" "${D}Cloudflare Tunnel / Proxy${N}"
+    echo -e " ${C}╠${HR}╣${N}"
+    box_row "$C" " ${D}Enter domain (e.g. cockpit.yourdomain.com) for Tunnel/Proxy.${N}"
+    box_row "$C" " ${D}Leave blank & press Enter to skip (Direct IP:Port mode).${N}"
+    echo -e " ${C}╚${HR}╝${N}\n"
+
+    if [[ -n "$current_dom" ]]; then
+        echo -ne " ${C}▸ ${W}Enter Domain ${D}[Current: ${current_dom} │ Enter=keep │ none=skip]${W}: ${C}"
+    else
+        echo -ne " ${C}▸ ${W}Enter Domain ${D}[Optional]${W}: ${C}"
+    fi
+    read -r raw_dom
+    printf "${N}"
+
+    if [[ -z "$raw_dom" ]]; then
+        DEPLOY_DOMAIN="$current_dom"
+    elif [[ "${raw_dom,,}" == "none" || "${raw_dom,,}" == "clear" ]]; then
+        DEPLOY_DOMAIN=""
+    else
+        DEPLOY_DOMAIN=$(sanitize_domain "$raw_dom")
+    fi
+
+    if [[ -n "$DEPLOY_DOMAIN" ]]; then
+        echo -e " ${G}✓ Domain ready:${N} ${C}${BOLD}https://${DEPLOY_DOMAIN}${N}"
+    else
+        echo -e " ${D}○ Domain skipped (Direct IP access mode).${N}"
+    fi
+}
+
+configure_domain_menu() {
+    show_header
+    local current_dom raw_dom new_dom
+    current_dom=$(detect_domain)
+
+    echo -e " ${C}╔${HR}╗${N}"
+    box_split "$C" "${M}◈${N} ${W}${BOLD}SET / CHANGE COCKPIT DOMAIN${N}" "${D}cockpit.conf${N}"
+    echo -e " ${C}╠${HR}╣${N}"
+    box_row "$C" " ${D}Current Domain :${N} ${C}${current_dom:-Not Set}${N}"
+    box_row "$C" " ${D}Tunnel Target  :${N} ${W}http://localhost:${COCKPIT_PORT}${N}"
+    box_divider "$C"
+    box_row "$C" " ${D}Type a domain (e.g. cockpit.yourdomain.com), 'clear' to remove,${N}"
+    box_row "$C" " ${D}or press Enter to cancel.${N}"
+    echo -e " ${C}╚${HR}╝${N}\n"
+
+    echo -ne " ${C}▸ ${W}Domain ${D}(or 'clear')${W}: ${C}"
+    read -r raw_dom
+    printf "${N}"
+
+    [[ -z "$raw_dom" ]] && { echo -e "\n ${D}○ Cancelled.${N}"; return 0; }
+
+    if [[ "${raw_dom,,}" == "clear" || "${raw_dom,,}" == "none" ]]; then
+        echo ""
+        run_step 1 1 "Clearing domain config" _apply_domain_config ""
+        COCKPIT_DOMAIN=""
+        echo -e "\n ${G}✓ Domain configuration removed.${N}"
+        return 0
+    fi
+
+    new_dom=$(sanitize_domain "$raw_dom")
+    if [[ -z "$new_dom" || "$new_dom" != *.* ]]; then
+        echo -e "\n ${R}✕ Invalid domain format! Example: cockpit.yourdomain.com${N}"
+        return 1
+    fi
+
+    echo ""
+    run_step 1 1 "Applying domain (${new_dom})" _apply_domain_config "$new_dom" || return 1
+    COCKPIT_DOMAIN="$new_dom"
+
+    refresh_box_dims
+    echo ""
+    echo -e " ${G}╔${HR}╗${N}"
+    box_center "$G" "${G}${BOLD}✓ DOMAIN CONFIGURED SUCCESSFULLY${N}"
+    echo -e " ${G}╠${HR}╣${N}"
+    box_row "$G" " ${C}▸${N} ${D}Domain URL    :${N} ${C}${BOLD}https://${new_dom}${N}"
+    box_row "$G" " ${C}▸${N} ${D}Tunnel Service:${N} ${W}HTTP → localhost:${COCKPIT_PORT}${N}"
+    box_row "$G" " ${Y}▸${N} ${D}Point Cloudflare Tunnel Public Hostname to http://localhost:${COCKPIT_PORT}${N}"
+    echo -e " ${G}╚${HR}╝${N}"
 }
 
 # ==========================================================
@@ -433,23 +571,35 @@ _install_files_pkg() {
 
 show_access_banner() {
     COCKPIT_PORT=$(detect_port)
+    COCKPIT_DOMAIN=$(detect_domain)
     refresh_box_dims
     echo ""
     echo -e " ${G}╔${HR}╗${N}"
     box_center "$G" "${G}${BOLD}✓ INSTALLATION COMPLETE${N}"
     echo -e " ${G}╠${HR}╣${N}"
-    box_row "$G" " ${C}▸${N} ${D}Web Console :${N} ${C}${BOLD}https://${SYS_IP}:${COCKPIT_PORT}${N}"
+    if [[ -n "$COCKPIT_DOMAIN" ]]; then
+        box_row "$G" " ${C}▸${N} ${D}Domain URL  :${N} ${C}${BOLD}https://${COCKPIT_DOMAIN}${N}"
+        box_row "$G" " ${C}▸${N} ${D}Tunnel Map  :${N} ${W}HTTP → localhost:${COCKPIT_PORT}${N}"
+    fi
+    box_row "$G" " ${C}▸${N} ${D}Direct URL  :${N} ${C}${BOLD}https://${SYS_IP}:${COCKPIT_PORT}${N}"
     box_row "$G" " ${C}▸${N} ${D}Root Login  :${N} ${G}Enabled${N} ${D}(/etc/cockpit/disallowed-users removed)${N}"
     box_row "$G" " ${Y}▸${N} ${D}Refresh your browser tab to load Virtual Machines & Files tabs.${N}"
     echo -e " ${G}╚${HR}╝${N}"
 }
 
 install_stack() {
+    prompt_domain_before_install
     echo ""
-    run_step 1 4 "Updating APT package index" _apt_update || return 1
-    run_step 2 4 "Installing Cockpit web console" _install_cockpit_pkg || return 1
-    run_step 3 4 "Installing KVM & Libvirt stack" _install_kvm_pkg || return 1
-    run_step 4 4 "Installing cockpit-files manager" _install_files_pkg || true
+    local total_steps=4
+    [[ -n "$DEPLOY_DOMAIN" ]] && total_steps=5
+
+    run_step 1 "$total_steps" "Updating APT package index" _apt_update || return 1
+    run_step 2 "$total_steps" "Installing Cockpit web console" _install_cockpit_pkg || return 1
+    run_step 3 "$total_steps" "Installing KVM & Libvirt stack" _install_kvm_pkg || return 1
+    run_step 4 "$total_steps" "Installing cockpit-files manager" _install_files_pkg || true
+    if [[ -n "$DEPLOY_DOMAIN" ]]; then
+        run_step 5 "$total_steps" "Configuring domain" _apply_domain_config "$DEPLOY_DOMAIN" || true
+    fi
     show_access_banner
 }
 
@@ -458,7 +608,7 @@ install_component_menu() {
     echo -e " ${C}╔${HR}╗${N}"
     box_split "$C" "${M}◈${N} ${W}${BOLD}INSTALL COMPONENT${N}" "${D}APT + GitHub Fallback${N}"
     echo -e " ${C}╠${HR}╣${N}"
-    box_split "$C" " ${G}${BOLD}[1]${N} ${W}Cockpit Web Console${N}" "${D}cockpit + root login${N}"
+    box_split "$C" " ${G}${BOLD}[1]${N} ${W}Cockpit Web Console${N}" "${D}Domain + cockpit + root login${N}"
     box_split "$C" " ${C}${BOLD}[2]${N} ${W}KVM + Libvirt + Machines${N}" "${D}qemu-kvm + virt-manager${N}"
     box_split "$C" " ${V}${BOLD}[3]${N} ${W}Cockpit Files Manager${N}" "${D}APT / Backports / GitHub${N}"
     box_split "$C" " ${Y}${BOLD}[4]${N} ${W}All Components (Full Stack)${N}" "${D}Recommended${N}"
@@ -473,9 +623,15 @@ install_component_menu() {
 
     case "$ch" in
         1)
+            prompt_domain_before_install
             echo ""
-            run_step 1 2 "Updating APT index" _apt_update || return 1
-            run_step 2 2 "Installing Cockpit" _install_cockpit_pkg || return 1
+            local total_steps=2
+            [[ -n "$DEPLOY_DOMAIN" ]] && total_steps=3
+            run_step 1 "$total_steps" "Updating APT index" _apt_update || return 1
+            run_step 2 "$total_steps" "Installing Cockpit" _install_cockpit_pkg || return 1
+            if [[ -n "$DEPLOY_DOMAIN" ]]; then
+                run_step 3 "$total_steps" "Configuring domain" _apply_domain_config "$DEPLOY_DOMAIN" || true
+            fi
             show_access_banner
             ;;
         2)
@@ -513,6 +669,7 @@ _purge_installed_pkgs() {
 _uninstall_cockpit_pkg() {
     systemctl disable --now cockpit.socket cockpit.service 2>/dev/null || true
     _purge_installed_pkgs cockpit
+    rm -f /etc/cockpit/cockpit.conf
 }
 
 _uninstall_kvm_pkg() {
@@ -529,7 +686,7 @@ _uninstall_files_pkg() {
 _uninstall_stack_pkg() {
     systemctl disable --now cockpit.socket cockpit.service libvirtd 2>/dev/null || true
     _purge_installed_pkgs cockpit-files cockpit cockpit-machines qemu-kvm libvirt-daemon-system libvirt-clients bridge-utils virt-manager
-    rm -rf "$COCKPIT_FILES_LOCAL" /etc/systemd/system/cockpit.socket.d
+    rm -rf "$COCKPIT_FILES_LOCAL" /etc/systemd/system/cockpit.socket.d /etc/cockpit/cockpit.conf
     systemctl daemon-reload 2>/dev/null || true
 }
 
@@ -538,7 +695,7 @@ uninstall_component_menu() {
     echo -e " ${R}╔${HR}╗${N}"
     box_split "$R" "${R}◈${N} ${W}${BOLD}UNINSTALL COMPONENT${N}" "${D}Purge & Autoremove${N}"
     echo -e " ${R}╠${HR}╣${N}"
-    box_split "$R" " ${Y}${BOLD}[1]${N} ${W}Remove Cockpit Only${N}" "${D}cockpit${N}"
+    box_split "$R" " ${Y}${BOLD}[1]${N} ${W}Remove Cockpit Only${N}" "${D}cockpit + cockpit.conf${N}"
     box_split "$R" " ${Y}${BOLD}[2]${N} ${W}Remove KVM + Libvirt Only${N}" "${D}qemu-kvm + libvirt + machines${N}"
     box_split "$R" " ${Y}${BOLD}[3]${N} ${W}Remove Cockpit Files Only${N}" "${D}APT + Local GitHub Files${N}"
     box_split "$R" " ${R}${BOLD}[4]${N} ${W}Remove ALL (Full Stack)${N}" "${D}Cockpit + KVM + Files${N}"
@@ -612,8 +769,13 @@ EOF
     "
 
     COCKPIT_PORT="$new_port"
+    if [[ -n "$COCKPIT_DOMAIN" ]]; then
+        _apply_domain_config "$COCKPIT_DOMAIN" >/dev/null 2>&1 || true
+    fi
+
     echo -e "\n ${G}✓ Cockpit port changed to ${Y}${BOLD}${new_port}${N}"
-    echo -e " ${C}▸${N} ${D}New Console URL:${N} ${C}${BOLD}https://${SYS_IP}:${new_port}${N}"
+    echo -e " ${C}▸${N} ${D}Direct URL :${N} ${C}${BOLD}https://${SYS_IP}:${new_port}${N}"
+    [[ -n "$COCKPIT_DOMAIN" ]] && echo -e " ${C}▸${N} ${D}Tunnel Map :${N} ${W}HTTP → localhost:${new_port}${N}"
 }
 
 service_controls() {
@@ -662,8 +824,14 @@ show_full_status() {
     cf_src=$(cockpit_files_source)
 
     echo -e " ${V}╔${HR}╗${N}"
-    box_split "$V" "${M}◈${N} ${W}${BOLD}FULL SYSTEM STATUS${N}" "${C}https://${SYS_IP}:${COCKPIT_PORT}${N}"
+    box_split "$V" "${M}◈${N} ${W}${BOLD}FULL SYSTEM STATUS${N}" "${C}Port ${COCKPIT_PORT}${N}"
     echo -e " ${V}╠${HR}╣${N}"
+    if [[ -n "$COCKPIT_DOMAIN" ]]; then
+        box_row "$V" " ${D}Domain URL :${N} ${C}https://${COCKPIT_DOMAIN}${N} ${D}(Tunnel → http://localhost:${COCKPIT_PORT})${N}"
+    fi
+    box_row "$V" " ${D}Direct URL :${N} ${C}https://${SYS_IP}:${COCKPIT_PORT}${N}"
+    box_divider "$V"
+
     box_row "$V" " ${Y}${BOLD}Services${N}"
     for svc in cockpit.socket libvirtd; do
         box_split "$V" "  ${W}${svc}${N}" "$(svc_badge "$svc") ${D}($(svc_enabled_badge "$svc")${D})${N}"
@@ -712,7 +880,7 @@ while true; do
     show_header
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}COCKPIT+KVM${N}${C}]═[${D}SELECT 0-6${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}COCKPIT+KVM${N}${C}]═[${D}SELECT 0-7${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r opt
     printf "${N}"
@@ -734,16 +902,21 @@ while true; do
             read -rp " Press Enter to return to menu..."
             ;;
         4)
-            service_controls
+            configure_domain_menu
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
         5)
-            show_full_status
+            service_controls
             echo ""
             read -rp " Press Enter to return to menu..."
             ;;
         6)
+            show_full_status
+            echo ""
+            read -rp " Press Enter to return to menu..."
+            ;;
+        7)
             uninstall_component_menu
             echo ""
             read -rp " Press Enter to return to menu..."
@@ -753,7 +926,7 @@ while true; do
             exit 0
             ;;
         *)
-            echo -e "\n ${R}✕ Invalid option! Choose 0-6.${N}"
+            echo -e "\n ${R}✕ Invalid option! Choose 0-7.${N}"
             sleep 0.9
             ;;
     esac
