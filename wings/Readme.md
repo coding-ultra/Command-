@@ -1,6 +1,6 @@
 # SPARK TECH | SKA — Server & Panel Command Hub
 
-Automated Bash installers and CLI managers for **MythicalDash (V3 & V4)** and **Pterodactyl Wings (V1 & V2)** on **Ubuntu** and **Debian** VPS environments.
+Automated Bash installers and CLI managers for   **Pterodactyl Wings (V1 & V2)** on **Ubuntu** and **Debian** VPS environments.
 
 ![OS](https://img.shields.io/badge/OS-Ubuntu%20%7C%20Debian-00A8E8?style=flat-square)
 ![Shell](https://img.shields.io/badge/Shell-Bash-4EAA25?style=flat-square&logo=gnu-bash&logoColor=white)
