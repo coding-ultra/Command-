@@ -30,30 +30,30 @@ ARIX_KVM_URL="https://arix.vizion.cyou"
 ARIX_DOCKER_URL="https://arix1.skacloud.qzz.io"
 STARK_URL="https://stark.vizion.cyou"
 
-# Alphabetically Sorted Theme List (A -> Z)
-names=(
-    "abysspurple.blueprint"
-    "amberabyss.blueprint"
-    "custom:Arix"
-    "BetterAdmin.blueprint"
-    "bluetables.blueprint"
-    "catppuccindactyl.blueprint"
-    "crimsonabyss.blueprint"
-    "darkenate.blueprint"
-    "emeraldabyss.blueprint"
-    "euphoriatheme.blueprint"
-    "kaelixprime.blueprint"
-    "lememtheme.blueprint"
-    "m3dactyl.blueprint"
-    "nebula.blueprint"
-    "nightadmin.blueprint"
-    "recolor.blueprint"
-    "refreshtheme.blueprint"
-    "slate.blueprint"
-    "slice.blueprint"
-    "custom:Stark"
-    "ultradarkadmin.blueprint"
-    "xlpaneltheme.blueprint"
+# Alphabetically Sorted Theme List (Display Name|Actual File or Custom Key)
+entries=(
+    "Abyss Purple|abysspurple.blueprint"
+    "Amber Abyss|amberabyss.blueprint"
+    "Arix|custom:Arix"
+    "Better Admin|BetterAdmin.blueprint"
+    "Blue Tables|bluetables.blueprint"
+    "Catppuccindactyl|catppuccindactyl.blueprint"
+    "Crimson Abyss|crimsonabyss.blueprint"
+    "Darkenate|darkenate.blueprint"
+    "Emerald Abyss|emeraldabyss.blueprint"
+    "Euphoria Theme|euphoriatheme.blueprint"
+    "Kaelix Prime|kaelixprime.blueprint"
+    "Lemem Theme|lememtheme.blueprint"
+    "M3Dactyl|m3dactyl.blueprint"
+    "Nebula|nebula.blueprint"
+    "Night Admin|nightadmin.blueprint"
+    "Recolor|recolor.blueprint"
+    "Refresh Theme|refreshtheme.blueprint"
+    "Slate|slate.blueprint"
+    "Slice|slice.blueprint"
+    "Stark|custom:Stark"
+    "Ultra Dark Admin|ultradarkadmin.blueprint"
+    "XL Panel Theme|xlpaneltheme.blueprint"
 )
 
 SYS_HOST=""
@@ -239,7 +239,6 @@ fireworks_intro() {
         local col2="${palette[$((RANDOM % ${#palette[@]}))]}"
         local col2b="${palette[$((RANDOM % ${#palette[@]}))]}"
 
-        # Phase 1: Dual Rockets Shooting Upward
         local y prev_y y2 py2 buf
         for ((y=sky_bot; y>=ry1; y-=2)); do
             now=$(date +%s); elapsed=$((now - start_ts))
@@ -263,14 +262,12 @@ fireworks_intro() {
             sleep 0.055
         done
 
-        # Clear launch trails
         buf=""
         for ((y=sky_top; y<=sky_bot; y++)); do
             buf+="\e[${y};${rx1}H \e[${y};${rx2}H "
         done
         printf '%b' "$buf"
 
-        # Phase 2: Colorful Multi-Ring Fireworks Burst
         local step i px py sp
         for step in 1 2 3 4 5; do
             now=$(date +%s); elapsed=$((now - start_ts))
@@ -348,7 +345,6 @@ fireworks_intro() {
             sleep 0.13
         done
 
-        # Fade out remaining embers
         buf=""
         for ((i=0; i<${#dx3[@]}; i++)); do
             px=$((rx1 + dx3[i])); py=$((ry1 + dy3[i]))
@@ -389,18 +385,17 @@ get_sys_info() {
 }
 
 get_display_name() {
-    local item="$1"
-    if [[ "$item" == custom:* ]]; then
-        printf '%s' "${item#custom:}"
-    else
-        printf '%s' "${item%.blueprint}"
-    fi
+    printf '%s' "${1%%|*}"
+}
+
+get_target() {
+    printf '%s' "${1#*|}"
 }
 
 is_installed() {
-    local item="$1"
-    [[ "$item" == custom:* ]] && return 2
-    local slug="${item%.blueprint}"
+    local target="$1"
+    [[ "$target" == custom:* ]] && return 2
+    local slug="${target%.blueprint}"
     local lower="${slug,,}"
     if [[ -d "${PTERO_DIR}/storage/extensions/${slug}" || -d "${PTERO_DIR}/storage/extensions/${lower}" ]]; then
         return 0
@@ -409,9 +404,10 @@ is_installed() {
 }
 
 count_installed() {
-    local cnt=0 item
-    for item in "${names[@]}"; do
-        is_installed "$item" && ((cnt++))
+    local cnt=0 entry target
+    for entry in "${entries[@]}"; do
+        target=$(get_target "$entry")
+        is_installed "$target" && ((cnt++))
     done
     printf '%s' "$cnt"
 }
@@ -451,7 +447,7 @@ show_header() {
 
 show_menu() {
     show_header
-    local total=${#names[@]}
+    local total=${#entries[@]}
     local inst_cnt
     inst_cnt=$(count_installed)
 
@@ -460,15 +456,15 @@ show_menu() {
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
 
-    local i num1 num2 item1 item2 name1 name2 st1 st2
+    local i num1 num2 name1 name2 tgt1 tgt2 st1 st2
     if ((INNER_W >= 54)); then
         for ((i=0; i<total; i+=2)); do
             num1=$(printf '%02d' $((i + 1)))
-            item1="${names[$i]}"
-            name1=$(get_display_name "$item1")
-            if [[ "$item1" == custom:* ]]; then
+            name1=$(get_display_name "${entries[$i]}")
+            tgt1=$(get_target "${entries[$i]}")
+            if [[ "$tgt1" == custom:* ]]; then
                 st1="${Y}✦${N}"
-            elif is_installed "$item1"; then
+            elif is_installed "$tgt1"; then
                 st1="${G}●${N}"
             else
                 st1="${R}○${N}"
@@ -477,11 +473,11 @@ show_menu() {
 
             if ((i + 1 < total)); then
                 num2=$(printf '%02d' $((i + 2)))
-                item2="${names[$((i + 1))]}"
-                name2=$(get_display_name "$item2")
-                if [[ "$item2" == custom:* ]]; then
+                name2=$(get_display_name "${entries[$((i + 1))]}")
+                tgt2=$(get_target "${entries[$((i + 1))]}")
+                if [[ "$tgt2" == custom:* ]]; then
                     st2="${Y}✦${N}"
-                elif is_installed "$item2"; then
+                elif is_installed "$tgt2"; then
                     st2="${G}●${N}"
                 else
                     st2="${R}○${N}"
@@ -495,11 +491,11 @@ show_menu() {
     else
         for ((i=0; i<total; i++)); do
             num1=$(printf '%02d' $((i + 1)))
-            item1="${names[$i]}"
-            name1=$(get_display_name "$item1")
-            if [[ "$item1" == custom:* ]]; then
+            name1=$(get_display_name "${entries[$i]}")
+            tgt1=$(get_target "${entries[$i]}")
+            if [[ "$tgt1" == custom:* ]]; then
                 st1="${Y}✦ PRO${N}"
-            elif is_installed "$item1"; then
+            elif is_installed "$tgt1"; then
                 st1="${G}● ON${N}"
             else
                 st1="${D}○ OFF${N}"
@@ -612,6 +608,7 @@ show_stark_menu() {
 run_blueprint() {
     local file_name="$1"
     local action="$2"
+    local display_name="$3"
     local slug="${file_name%.blueprint}"
 
     if [[ ! -d "$PTERO_DIR" ]]; then
@@ -628,7 +625,7 @@ run_blueprint() {
     cd "$PTERO_DIR" || return 1
 
     if [[ "$action" == "install" ]]; then
-        echo -e "\n ${C}▸${N} ${W}Downloading ${C}${BOLD}${file_name}${N}${W}...${N}"
+        echo -e "\n ${C}▸${N} ${W}Downloading ${C}${BOLD}${display_name}${N} ${D}(${file_name})${W}...${N}"
         rm -f "$file_name"
 
         if command -v curl >/dev/null 2>&1; then
@@ -646,23 +643,23 @@ run_blueprint() {
             return 1
         fi
 
-        echo -e " ${G}✓${N} ${W}Downloaded. Installing ${G}${BOLD}${slug}${N}${W} via Blueprint...${N}\n"
+        echo -e " ${G}✓${N} ${W}Downloaded. Installing ${G}${BOLD}${display_name}${N}${W} via Blueprint...${N}\n"
         yes | blueprint -i "$file_name"
         local rc=${PIPESTATUS[1]}
         rm -f "$file_name"
 
         if [[ $rc -eq 0 ]]; then
-            echo -e "\n ${G}${BOLD}✓ ${slug} INSTALLED SUCCESSFULLY${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
+            echo -e "\n ${G}${BOLD}✓ ${display_name} INSTALLED SUCCESSFULLY${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
         else
             echo -e "\n ${R}✕ Blueprint installation exited with code ${rc}.${N}"
         fi
     else
-        echo -e "\n ${R}▸${N} ${W}Removing ${R}${BOLD}${slug}${N}${W} via Blueprint...${N}\n"
+        echo -e "\n ${R}▸${N} ${W}Removing ${R}${BOLD}${display_name}${N}${W} via Blueprint...${N}\n"
         yes | blueprint -r "$slug"
         local rc=${PIPESTATUS[1]}
 
         if [[ $rc -eq 0 ]]; then
-            echo -e "\n ${G}${BOLD}✓ ${slug} REMOVED SUCCESSFULLY${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
+            echo -e "\n ${G}${BOLD}✓ ${display_name} REMOVED SUCCESSFULLY${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
         else
             echo -e "\n ${R}✕ Blueprint removal exited with code ${rc}.${N}"
         fi
@@ -670,8 +667,8 @@ run_blueprint() {
 }
 
 show_theme_action_menu() {
-    local file_name="$1"
-    local clean_name="${file_name%.blueprint}"
+    local display_name="$1"
+    local file_name="$2"
     local cur_status
 
     while true; do
@@ -683,7 +680,7 @@ show_theme_action_menu() {
         fi
 
         echo -e " ${V}╔${HR}╗${N}"
-        box_split "$V" "${M}◈${N} ${W}${BOLD}THEME: ${C}${clean_name}${N}" "${cur_status}"
+        box_split "$V" "${M}◈${N} ${W}${BOLD}THEME: ${C}${display_name}${N}" "${cur_status}"
         echo -e " ${V}╠${HR}╣${N}"
         box_empty "$V"
         box_split "$V" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}Install Theme${N}" "${D}Download & Apply Blueprint${N}"
@@ -693,19 +690,19 @@ show_theme_action_menu() {
         box_split "$V" " ${D}${BOLD}[0]${N} ${D}▸${N} ${D}Back to Theme List${N}" "${D}Return${N}"
         echo -e " ${V}╚${HR}╝${N}\n"
 
-        echo -e " ${V}╔═[${M}${BOLD}${clean_name}${N}${V}]═[${D}ACTION 0-2${V}]${N}"
+        echo -e " ${V}╔═[${M}${BOLD}${display_name}${N}${V}]═[${D}ACTION 0-2${V}]${N}"
         echo -ne " ${V}╚═${M}❯ ${W}"
         read -r action
         printf "${N}"
 
         case "$action" in
             1)
-                run_blueprint "$file_name" "install"
+                run_blueprint "$file_name" "install" "$display_name"
                 echo ""
                 read -rp " Press Enter to continue..."
                 ;;
             2)
-                run_blueprint "$file_name" "remove"
+                run_blueprint "$file_name" "remove" "$display_name"
                 echo ""
                 read -rp " Press Enter to continue..."
                 ;;
@@ -729,7 +726,7 @@ fireworks_intro
 while true; do
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}THEME UI${N}${C}]═[${D}SELECT 0-${#names[@]}${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}THEME UI${N}${C}]═[${D}SELECT 0-${#entries[@]}${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r opt
     printf "${N}"
@@ -739,16 +736,17 @@ while true; do
         exit 0
     fi
 
-    if [[ ! "$opt" =~ ^[0-9]+$ ]] || ((10#$opt < 1 || 10#$opt > ${#names[@]})); then
-        echo -e "\n ${R}✕ Invalid option! Choose between 0 and ${#names[@]}.${N}"
+    if [[ ! "$opt" =~ ^[0-9]+$ ]] || ((10#$opt < 1 || 10#$opt > ${#entries[@]})); then
+        echo -e "\n ${R}✕ Invalid option! Choose between 0 and ${#entries[@]}.${N}"
         sleep 0.9
         continue
     fi
 
     index=$((10#$opt - 1))
-    selected="${names[$index]}"
+    sel_name=$(get_display_name "${entries[$index]}")
+    sel_target=$(get_target "${entries[$index]}")
 
-    case "$selected" in
+    case "$sel_target" in
         "custom:Arix")
             show_arix_menu
             ;;
@@ -756,7 +754,7 @@ while true; do
             show_stark_menu
             ;;
         *)
-            show_theme_action_menu "$selected"
+            show_theme_action_menu "$sel_name" "$sel_target"
             ;;
     esac
 done
