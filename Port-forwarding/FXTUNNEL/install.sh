@@ -29,7 +29,8 @@ N="\e[0m"
 SYS_OS=""
 SYS_RAM=""
 SYS_IP=""
-BOX_W=75
+BOX_W=68
+INNER_W=66
 HR=""
 THIN=""
 
@@ -37,48 +38,83 @@ ascii_clean() {
     printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
 }
 
-refresh_box_dims() {
-    local cols
-    cols=$(tput cols 2>/dev/null || echo 75)
-    [[ "$cols" =~ ^[0-9]+$ ]] || cols=75
-    BOX_W=$((cols - 4))
-    ((BOX_W > 75)) && BOX_W=75
-    ((BOX_W < 46)) && BOX_W=46
-    HR=$(printf '═%.0s' $(seq 1 "$BOX_W"))
-    THIN=$(printf '─%.0s' $(seq 1 $((BOX_W - 4))))
+repeat_str() {
+    local ch="$1" n="$2" out="" i
+    for ((i=0; i<n; i++)); do out+="$ch"; done
+    printf '%s' "$out"
 }
 
-strip_ansi() {
-    printf '%b' "$1" | sed -E 's/\x1B\[[0-9;]*[mK]//g'
+refresh_box_dims() {
+    local cols
+    cols=$(tput cols 2>/dev/null || echo "${COLUMNS:-72}")
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=72
+    BOX_W=$((cols - 4))
+    ((BOX_W > 75)) && BOX_W=75
+    ((BOX_W < 34)) && BOX_W=34
+    INNER_W=$((BOX_W - 2))
+    HR=$(repeat_str '═' "$BOX_W")
+    THIN=$(repeat_str '─' "$INNER_W")
+}
+
+visible_len() {
+    local esc=$'\033'
+    local plain len
+    plain=$(printf '%b' "$1" | sed -E "s/${esc}\[[0-9;]*[a-zA-Z]//g")
+    len=$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m 2>/dev/null)
+    len=${len// /}
+    [[ "$len" =~ ^[0-9]+$ ]] || len=${#plain}
+    printf '%s' "$len"
 }
 
 box_row() {
-    refresh_box_dims
-    local col="$1"
-    local content="$2"
-    local max_inner=$((BOX_W - 2))
-    local plain len pad
-
-    plain=$(strip_ansi "$content")
-    len=$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m)
-    len=${len// /}
-
-    if ((len > max_inner)); then
-        plain="${plain:0:$((max_inner - 1))}…"
+    local col="$1" content="$2"
+    local esc=$'\033' plain len pad
+    len=$(visible_len "$content")
+    if ((len > INNER_W)); then
+        plain=$(printf '%b' "$content" | sed -E "s/${esc}\[[0-9;]*[a-zA-Z]//g")
+        plain="${plain:0:$((INNER_W - 1))}…"
         content="${W}${plain}${N}"
-        len=$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m)
-        len=${len// /}
+        len=$(visible_len "$content")
     fi
-
-    pad=$((max_inner - len))
+    pad=$((INNER_W - len))
     ((pad < 0)) && pad=0
     printf " ${col}║${N} %b%*s ${col}║${N}\n" "$content" "$pad" ""
 }
 
+box_center() {
+    local col="$1" content="$2"
+    local len lpad rpad
+    len=$(visible_len "$content")
+    if ((len >= INNER_W)); then
+        box_row "$col" "$content"
+        return
+    fi
+    lpad=$(( (INNER_W - len) / 2 ))
+    rpad=$(( INNER_W - len - lpad ))
+    printf " ${col}║${N} %*s%b%*s ${col}║${N}\n" "$lpad" "" "$content" "$rpad" ""
+}
+
+box_split() {
+    local col="$1" left="$2" right="$3"
+    local llen rlen gap
+    llen=$(visible_len "$left")
+    rlen=$(visible_len "$right")
+    if ((llen + rlen + 1 <= INNER_W)); then
+        gap=$((INNER_W - llen - rlen))
+        printf " ${col}║${N} %b%*s%b ${col}║${N}\n" "$left" "$gap" "" "$right"
+    else
+        box_row "$col" "$left"
+    fi
+}
+
 box_empty() {
-    refresh_box_dims
     local col="${1:-$C}"
     printf " ${col}║${N}%*s${col}║${N}\n" "$BOX_W" ""
+}
+
+box_divider() {
+    local col="${1:-$C}"
+    printf " ${col}║${N} ${D}%s${N} ${col}║${N}\n" "$THIN"
 }
 
 get_sys_info() {
@@ -127,13 +163,13 @@ run_step() {
     local label=$3
     shift 3
 
-    local width=24
+    local width=16
     local percent=$((current * 100 / total))
     local filled=$((width * current / total))
     local empty=$((width - filled))
-    local fbar="" ebar=""
-    for ((i=0; i<filled; i++)); do fbar+="█"; done
-    for ((i=0; i<empty; i++)); do ebar+="░"; done
+    local fbar ebar
+    fbar=$(repeat_str '█' "$filled")
+    ebar=$(repeat_str '░' "$empty")
 
     : > "$TMP_LOG"
     "$@" > "$TMP_LOG" 2>&1 &
@@ -143,7 +179,7 @@ run_step() {
 
     printf "\e[?25l"
     while kill -0 "$pid" 2>/dev/null; do
-        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-36s${N}" "$percent" "$label..."
+        printf "\r ${M}${spin[$idx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${Y}%3d%% ${D}│ ${W}%-24.24s${N}" "$percent" "$label"
         idx=$(( (idx + 1) % ${#spin[@]} ))
         sleep 0.08
     done
@@ -152,10 +188,10 @@ run_step() {
     printf "\e[?25h"
 
     if [[ $rc -eq 0 ]]; then
-        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-36s${N}\n" "$percent" "$label"
+        printf "\r ${G}✓ ${C}[${G}${fbar}${D}${ebar}${C}] ${G}%3d%% ${D}│ ${W}%-24.24s${N}\n" "$percent" "$label"
         return 0
     else
-        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-36s${N}\n" "$percent" "$label (Failed)"
+        printf "\r ${R}✕ ${C}[${R}${fbar}${D}${ebar}${C}] ${R}%3d%% ${D}│ ${R}%-24.24s${N}\n" "$percent" "${label} (Fail)"
         if [[ -s "$TMP_LOG" ]]; then
             echo -e "\n ${R}▸ Error Details:${N}"
             tail -n 10 "$TMP_LOG" | sed "s/^/   /"
@@ -181,49 +217,48 @@ show_header() {
     echo ""
     echo -e " ${M}╔${HR}╗${N}"
     box_empty "$M"
-    if ((BOX_W >= 62)); then
-        box_row "$M" "      ${C}${BOLD}█▀▀╗ █ █╗ ▀█▀╗ █ █╗ █▄ █╗ █▄ █╗ █▀▀╗ █╗  ${N}"
-        box_row "$M" "      ${V}${BOLD}█▀▀╝ ▀█╔╝  █╔╝ █ █║ █ ▀█║ █ ▀█║ █▀▀╝ █║  ${N}"
-        box_row "$M" "      ${B}${BOLD}▀╝    ▀╝   ▀╝  ▀▀▀╝ ▀  ▀╝ ▀  ▀╝ ▀▀▀╝ ▀▀▀╝${N}"
+    if ((INNER_W >= 33)); then
+        box_center "$M" "${C}${BOLD}█▀▀ █ █ ▀█▀ █ █ █▄ █ █▄ █ █▀▀ █  ${N}"
+        box_center "$M" "${V}${BOLD}█▀▀ ▄▀▄  █  █ █ █ ▀█ █ ▀█ █▀▀ █  ${N}"
+        box_center "$M" "${B}${BOLD}▀   ▀ ▀  ▀  ▀▀▀ ▀  ▀ ▀  ▀ ▀▀▀ ▀▀▀${N}"
     else
-        box_row "$M" "  ${C}${BOLD}FXTUNNEL${N} ${D}│${N} ${Y}${BOLD}SPARK TECH | SKA${N}"
+        box_center "$M" "${C}${BOLD}FXTUNNEL${N} ${D}│${N} ${Y}${BOLD}SPARK TECH${N}"
     fi
     box_empty "$M"
     echo -e " ${M}╠${HR}╣${N}"
-    box_row "$M" "${f_stat} ${D}│${N} ${W}${SYS_OS}${N} ${D}│${N} ${C}${SYS_RAM}${N} ${D}│${N} ${C}${SYS_IP}${N}"
+    if ((INNER_W >= 58)); then
+        box_center "$M" "${f_stat} ${D}│${N} ${W}${SYS_OS}${N} ${D}│${N} ${C}${SYS_RAM}${N} ${D}│${N} ${C}${SYS_IP}${N}"
+    else
+        box_split "$M" "${f_stat}" "${W}${SYS_OS}${N}"
+        box_split "$M" "${D}RAM:${N} ${C}${SYS_RAM}${N}" "${D}IP:${N} ${C}${SYS_IP}${N}"
+    fi
     echo -e " ${M}╚${HR}╝${N}\n"
 }
 
 show_menu() {
     refresh_box_dims
-    local title_w=$((BOX_W - 26))
-    local item_w=$((BOX_W - 36))
-    local hint_w=24
-    ((title_w < 16)) && title_w=16
-    ((item_w < 18)) && item_w=18
-
     echo -e " ${C}╔${HR}╗${N}"
-    box_row "$C" "${M}◈${N}  ${W}${BOLD}$(printf "%-${title_w}.${title_w}s" 'FXTUNNEL PANEL')${N}${D}$(printf "%${hint_w}.${hint_w}s" '[ SPARK TECH | SKA ]')${N}"
+    box_split "$C" "${M}◈${N} ${W}${BOLD}FXTUNNEL PANEL${N}" "${D}[ SPARK TECH | SKA ]${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Install Core')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'CLI + PATH')${N}"
-    box_row "$C" " ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Start Tunnel')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'Port/Token')${N}"
-    box_row "$C" " ${R}${BOLD}[3]${N}  ${R}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Stop Tunnel')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'Remove Svc')${N}"
-    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf "%-${item_w}.${item_w}s" 'Check Status')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'systemd')${N}"
+    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}Install Core${N}" "${D}Official CLI + PATH${N}"
+    box_split "$C" " ${Y}${BOLD}[2]${N} ${Y}▸${N} ${W}Start Tunnel${N}" "${D}Service (Port/Token)${N}"
+    box_split "$C" " ${R}${BOLD}[3]${N} ${R}▸${N} ${W}Stop Tunnel${N}" "${D}Remove Svc & Proc${N}"
+    box_split "$C" " ${B}${BOLD}[4]${N} ${B}▸${N} ${W}Check Status${N}" "${D}systemctl status${N}"
     box_empty "$C"
-    echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
-    box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf "%-${item_w}.${item_w}s" 'Exit Panel')${N}${D}$(printf "%${hint_w}.${hint_w}s" 'Close')${N}"
+    box_divider "$C"
+    box_split "$C" " ${D}${BOLD}[0]${N} ${D}▸${N} ${D}Exit Panel${N}" "${D}Close Session${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
 }
 
 install_fxtunnel() {
-    run_step 1 2 "Downloading & installing fxTunnel" bash -c "
+    run_step 1 2 "Installing fxTunnel" bash -c "
         export DEBIAN_FRONTEND=noninteractive
         command -v curl >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq curl)
         curl -fsSL https://fxtun.dev/install.sh | sh
     " || return 1
 
-    run_step 2 2 "Configuring PATH in /root/.bashrc" bash -c "
+    run_step 2 2 "Updating PATH" bash -c "
         grep -q '/root/.local/bin' /root/.bashrc 2>/dev/null || echo 'export PATH=\$PATH:/root/.local/bin' >> /root/.bashrc
     " || return 1
 
@@ -274,7 +309,7 @@ StandardError=journal
 WantedBy=multi-user.target
 EOF
 
-    run_step 1 1 "Enabling & starting fxTunnel service" bash -c "
+    run_step 1 1 "Starting fxTunnel svc" bash -c "
         systemctl daemon-reload &&
         systemctl restart skahost-fxtunnel.service &&
         systemctl enable skahost-fxtunnel.service
@@ -289,7 +324,7 @@ stop_fxtunnel_service() {
     printf "${N}"
     [[ ! "$conf" =~ ^[Yy]$ ]] && { echo -e " ${D}○ Cancelled.${N}"; return 0; }
 
-    run_step 1 1 "Stopping & removing fxTunnel" bash -c "
+    run_step 1 1 "Removing fxTunnel" bash -c "
         systemctl stop skahost-fxtunnel.service 2>/dev/null || true
         systemctl disable skahost-fxtunnel.service 2>/dev/null || true
         rm -f '${SERVICE_FILE}'
@@ -308,8 +343,6 @@ check_fxtunnel_status() {
     fi
     systemctl --no-pager -l status skahost-fxtunnel.service | head -n 18
 }
-
-refresh_box_dims
 
 while true; do
     show_header
