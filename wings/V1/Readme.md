@@ -18,7 +18,7 @@
 Run the following command as `root` or with `sudo` on your VPS:
 
 ```bash
-bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/run.sh)
+bash <(curl -sSL [https://raw.githubusercontent.com/coding-ultra/Command-/main/wings/wings.sh)
 ```
 
 > **Tip:** Click the copy icon in the top-right corner of the code block above to copy the command instantly.
