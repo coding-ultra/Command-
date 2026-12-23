@@ -209,7 +209,7 @@ show_menu() {
     box_split "$C" "${M}◈${N} ${W}${BOLD}DASHBOARD HUB${N}" "${D}[ SPARK TECH | SKA ]${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}MythicalDash v3${N}" "${D}Client Area Dashboard${N}"
+    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}MythicalDash ${N}" "${D}Client Area Dashboard${N}"
     box_split "$C" " ${C}${BOLD}[2]${N} ${C}▸${N} ${W}Kubek Control Center${N}" "${D}Docker Minecraft Panel${N}"
     box_empty "$C"
     box_divider "$C"
