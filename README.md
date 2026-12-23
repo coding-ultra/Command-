@@ -12,7 +12,7 @@ All-in-one responsive **Neon Cyber CLI Control Hub** for deploying and managing 
 
 ### Ubuntu / Debian / Fedora
 ```bash
-bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/run.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/srart.sh)
 ```
 
 ### Alpine Linux
