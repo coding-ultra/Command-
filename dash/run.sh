@@ -1,4 +1,4 @@
-4#!/usr/bin/env bash
+#!/usr/bin/env bash
 # ==============================================================================
 #  UNIFIED DASHBOARD HUB (MythicalDash v3 • Kubek)
 #  Hub & Neon Cyber UI : SPARK TECH | SKA
@@ -14,6 +14,16 @@ cleanup() {
 trap 'cleanup; echo ""; exit 0' INT TERM
 trap 'cleanup' EXIT
 
+# Auto-detect working UTF-8 locale so box borders never misalign
+for _loc in "${LC_ALL:-}" "${LANG:-}" "C.UTF-8" "C.utf8" "en_US.UTF-8" "en_US.utf8"; do
+    [[ -z "$_loc" ]] && continue
+    if [[ $(LC_ALL="$_loc" bash -c 's="█"; echo ${#s}' 2>/dev/null) == "1" ]]; then
+        export LC_ALL="$_loc"
+        break
+    fi
+done
+unset _loc
+
 # Neon Cyber Color Palette (SPARK TECH | SKA)
 M="\e[95m"
 C="\e[96m"
@@ -24,6 +34,7 @@ R="\e[91m"
 W="\e[97m"
 D="\e[90m"
 V="\e[38;5;141m"
+P="\e[38;5;213m"
 BOLD="\e[1m"
 N="\e[0m"
 
@@ -32,10 +43,15 @@ BASE_URL="https://raw.githubusercontent.com/coding-ultra/Command-/main/dash"
 SYS_OS=""
 SYS_IP=""
 SYS_RAM=""
-BOX_W=68
-INNER_W=66
+BOX_W=72
+INNER_W=70
+LEFT_W=35
+RIGHT_W=36
+TWO_COL=1
 HR=""
 THIN=""
+L_HR=""
+R_HR=""
 
 ascii_clean() {
     printf '%s' "$1" | LC_ALL=C tr -cd '\040-\176'
@@ -48,40 +64,66 @@ repeat_str() {
 }
 
 refresh_box_dims() {
-    local cols
-    cols=$(tput cols 2>/dev/null || echo "${COLUMNS:-72}")
-    [[ "$cols" =~ ^[0-9]+$ ]] || cols=72
+    local cols=""
+    cols=$(tput cols 2>/dev/null || true)
+    if [[ ! "$cols" =~ ^[0-9]+$ || "$cols" -lt 20 ]]; then
+        cols=$(stty size 2>/dev/null | awk '{print $2}' || true)
+    fi
+    if [[ ! "$cols" =~ ^[0-9]+$ || "$cols" -lt 20 ]]; then
+        cols="${COLUMNS:-76}"
+    fi
+    [[ "$cols" =~ ^[0-9]+$ ]] || cols=76
+
     BOX_W=$((cols - 4))
     ((BOX_W > 75)) && BOX_W=75
-    ((BOX_W < 34)) && BOX_W=34
+    ((BOX_W < 36)) && BOX_W=36
     INNER_W=$((BOX_W - 2))
+
+    if ((BOX_W >= 61)); then
+        TWO_COL=1
+        LEFT_W=$(( (BOX_W - 1) / 2 ))
+        RIGHT_W=$(( BOX_W - 1 - LEFT_W ))
+        L_HR=$(repeat_str '═' "$LEFT_W")
+        R_HR=$(repeat_str '═' "$RIGHT_W")
+    else
+        TWO_COL=0
+    fi
+
     HR=$(repeat_str '═' "$BOX_W")
     THIN=$(repeat_str '─' "$INNER_W")
 }
 
-visible_len() {
+strip_ansi() {
     local esc=$'\033'
-    local plain len
-    plain=$(printf '%b' "$1" | sed -E "s/${esc}\[[0-9;]*[a-zA-Z]//g")
-    len=$(printf '%s' "$plain" | LC_ALL=C.UTF-8 wc -m 2>/dev/null)
-    len=${len// /}
-    [[ "$len" =~ ^[0-9]+$ ]] || len=${#plain}
-    printf '%s' "$len"
+    printf '%b' "$1" | sed -E "s/${esc}\[[0-9;]*[a-zA-Z]//g"
+}
+
+visible_len() {
+    local plain
+    plain=$(strip_ansi "$1")
+    printf '%s' "${#plain}"
+}
+
+fit_cell() {
+    local content="$1" max_w="$2"
+    local plain len pad
+    len=$(visible_len "$content")
+    if ((len > max_w)); then
+        plain=$(strip_ansi "$content")
+        plain="${plain:0:$((max_w - 1))}…"
+        content="${W}${plain}${N}"
+        len=${#plain}
+    fi
+    pad=$((max_w - len))
+    ((pad < 0)) && pad=0
+    printf "%b%*s" "$content" "$pad" ""
 }
 
 box_row() {
     local col="$1" content="$2"
-    local esc=$'\033' plain len pad
-    len=$(visible_len "$content")
-    if ((len > INNER_W)); then
-        plain=$(printf '%b' "$content" | sed -E "s/${esc}\[[0-9;]*[a-zA-Z]//g")
-        plain="${plain:0:$((INNER_W - 1))}…"
-        content="${W}${plain}${N}"
-        len=$(visible_len "$content")
-    fi
-    pad=$((INNER_W - len))
-    ((pad < 0)) && pad=0
-    printf " ${col}║${N} %b%*s ${col}║${N}\n" "$content" "$pad" ""
+    local cell
+    cell=$(fit_cell "$content" "$INNER_W")
+    printf " ${col}║${N} %b ${col}║${N}\n" "$cell"
 }
 
 box_center() {
@@ -120,6 +162,43 @@ box_divider() {
     printf " ${col}║${N} ${D}%s${N} ${col}║${N}\n" "$THIN"
 }
 
+grid_top_join() {
+    local col="${1:-$C}"
+    if ((TWO_COL == 1)); then
+        printf " ${col}╠%s╦%s╣${N}\n" "$L_HR" "$R_HR"
+    else
+        printf " ${col}╠%s╣${N}\n" "$HR"
+    fi
+}
+
+grid_bottom_join() {
+    local col="${1:-$C}"
+    if ((TWO_COL == 1)); then
+        printf " ${col}╠%s╩%s╣${N}\n" "$L_HR" "$R_HR"
+    else
+        printf " ${col}╠%s╣${N}\n" "$HR"
+    fi
+}
+
+grid_pair() {
+    local col="$1"
+    local l_title="$2" l_sub="$3"
+    local r_title="$4" r_sub="$5"
+
+    if ((TWO_COL == 1)); then
+        local lc1 rc1 lc2 rc2
+        lc1=$(fit_cell "$l_title" $((LEFT_W - 2)))
+        rc1=$(fit_cell "$r_title" $((RIGHT_W - 2)))
+        lc2=$(fit_cell "$l_sub"   $((LEFT_W - 2)))
+        rc2=$(fit_cell "$r_sub"   $((RIGHT_W - 2)))
+        printf " ${col}║${N} %b ${col}│${N} %b ${col}║${N}\n" "$lc1" "$rc1"
+        printf " ${col}║${N} %b ${col}│${N} %b ${col}║${N}\n" "$lc2" "$rc2"
+    else
+        box_split "$col" "$l_title" "$l_sub"
+        box_split "$col" "$r_title" "$r_sub"
+    fi
+}
+
 check_root() {
     if [[ "$EUID" -ne 0 ]]; then
         refresh_box_dims
@@ -134,7 +213,9 @@ check_root() {
 check_deps() {
     if ! command -v curl >/dev/null 2>&1; then
         echo -e "\n ${Y}▸ Installing curl...${N}"
-        if command -v apt-get >/dev/null 2>&1; then
+        if command -v apk >/dev/null 2>&1; then
+            apk add --no-cache curl || exit 1
+        elif command -v apt-get >/dev/null 2>&1; then
             DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl || exit 1
         elif command -v dnf >/dev/null 2>&1; then
             dnf install -y -q curl || exit 1
@@ -185,20 +266,20 @@ show_header() {
     echo ""
     echo -e " ${M}╔${HR}╗${N}"
     box_empty "$M"
-    if ((INNER_W >= 30)); then
+    if ((INNER_W >= 34)); then
         box_center "$M" "${C}${BOLD}█▀▄ ▄▀█ █▀▀ █ █   █ █ █ █ █▀▄${N}"
         box_center "$M" "${V}${BOLD}█ █ █▀█ ▀▀█ █▀█   █▀█ █ █ █▀▄${N}"
         box_center "$M" "${B}${BOLD}▀▀  ▀ ▀ ▀▀▀ ▀ ▀   ▀ ▀ ▀▀▀ ▀▀ ${N}"
     else
-        box_center "$M" "${C}${BOLD}DASH HUB${N} ${D}│${N} ${Y}${BOLD}SPARK TECH${N}"
+        box_center "$M" "${C}${BOLD}DASH HUB${N} ${P}│${N} ${Y}${BOLD}SPARK TECH${N}"
     fi
     box_empty "$M"
     echo -e " ${M}╠${HR}╣${N}"
     if ((INNER_W >= 58)); then
-        box_center "$M" "${G}● ONLINE${N} ${D}│${N} ${W}${SYS_OS}${N} ${D}│${N} ${C}${SYS_RAM}${N} ${D}│${N} ${C}${SYS_IP}${N}"
+        box_center "$M" "${G}● ONLINE${N} ${D}│${N} ${W}${SYS_OS}${N} ${D}│${N} ${C}RAM:${SYS_RAM}${N} ${D}│${N} ${G}${SYS_IP}${N}"
     else
         box_split "$M" "${G}● ONLINE${N}" "${W}${SYS_OS}${N}"
-        box_split "$M" "${D}RAM:${N} ${C}${SYS_RAM}${N}" "${D}IP:${N} ${C}${SYS_IP}${N}"
+        box_split "$M" "${D}RAM:${N} ${C}${SYS_RAM}${N}" "${D}IP:${N} ${G}${SYS_IP}${N}"
     fi
     echo -e " ${M}╚${HR}╝${N}\n"
 }
@@ -206,14 +287,17 @@ show_header() {
 show_menu() {
     refresh_box_dims
     echo -e " ${C}╔${HR}╗${N}"
-    box_split "$C" "${M}◈${N} ${W}${BOLD}DASHBOARD HUB${N}" "${D}[ SPARK TECH | SKA ]${N}"
-    echo -e " ${C}╠${HR}╣${N}"
-    box_empty "$C"
-    box_split "$C" " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}MythicalDash ${N}" "${D}Client Area Dashboard${N}"
-    box_split "$C" " ${C}${BOLD}[2]${N} ${C}▸${N} ${W}Kubek Control Center${N}" "${D}Docker Minecraft Panel${N}"
-    box_empty "$C"
-    box_divider "$C"
-    box_split "$C" " ${D}${BOLD}[0]${N} ${D}▸${N} ${D}Exit Dashboard Hub${N}" "${D}Close Session${N}"
+    box_split "$C" "${P}◈${N} ${W}${BOLD}DASHBOARD HUB${N}" "${V}[ SPARK TECH │ SKA ]${N}"
+    grid_top_join "$C"
+
+    grid_pair "$C" \
+        " ${G}${BOLD}[1]${N} ${G}▸${N} ${W}${BOLD}MythicalDash${N}" \
+        "     ${D}Client Area Dashboard (run.sh)${N}" \
+        " ${C}${BOLD}[2]${N} ${C}▸${N} ${W}${BOLD}Kubek Control Center${N}" \
+        "     ${D}Docker Minecraft Panel${N}"
+
+    grid_bottom_join "$C"
+    box_split "$C" " ${R}${BOLD}[0]${N} ${R}▸${N} ${D}Exit Dashboard Hub${N}" "${D}Close Session${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
 }
 
@@ -280,7 +364,7 @@ exit_animation() {
     echo -e " ${M}╔${HR}╗${N}"
     box_center "$M" "${W}${BOLD}✦  GOODBYE  ✦${N}"
     echo -e " ${M}╠${HR}╣${N}"
-    box_center "$M" "${C}DASHBOARD HUB ${M}|${W} SPARK TECH | SKA${N}"
+    box_center "$M" "${C}DASHBOARD HUB ${P}│${W} SPARK TECH | SKA${N}"
     echo -e " ${M}╚${HR}╝${N}\n"
     printf " ${D}▸ "
     type_text "Shutting down Dashboard Hub safely..." 0.018
@@ -296,17 +380,14 @@ while true; do
     show_header
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}DASH HUB${N}${C}]═[${D}SELECT 0-2${C}]${N}"
+    echo -e " ${C}╔═[${P}${BOLD}DASH HUB${N}${C}]═[${D}SELECT 0-2${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r option
     printf "${N}"
 
     case "$option" in
         1)
-            launch_module "MythicalDash v3" \
-                "${BASE_URL}/Mythicaldash/mythicaldashv3" \
-                "${BASE_URL}/Mythicaldash/mythicaldashv3.sh" \
-                "${BASE_URL}/Mythicaldash/install.sh" \
+            launch_module "MythicalDash" \
                 "${BASE_URL}/Mythicaldash/run.sh"
             ;;
         2)
