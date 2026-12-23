@@ -11,7 +11,7 @@ All-in-one CLI launcher for **Pterodactyl Panel v1.x (Stable)** and **Pterodacty
 ## Command
 
 ~~~bash
-bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/panel/ptero/run.sh)
+bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/panel/ptero/install.sh)
 ~~~
 
 ---
