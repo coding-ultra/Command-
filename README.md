@@ -17,7 +17,7 @@ bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/sr
 
 ### Alpine Linux
 ```bash
-apk add --no-cache bash curl && bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/run.sh)
+apk add --no-cache bash curl && bash <(curl -sSL https://raw.githubusercontent.com/coding-ultra/Command-/main/start.sh)
 ```
 
 ---
