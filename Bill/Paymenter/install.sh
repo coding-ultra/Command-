@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # ==============================================================================
 #  PAYMENTER BILLING PANEL MANAGER — SPARK TECH | SKA
-#  Official Paymenter v1 Installer • Auto Composer Fix • User Manager
-#  Safe Updater • Domain & SSL Manager • Obsidian Theme • Uninstaller
+#  Official Paymenter v1 Installer • Auto Composer & Redis GPG Fix
+#  MariaDB utf8mb4_unicode_ci Fix • Cloudflare Tunnel / SSL / 100M Upload
+#  White-Screen & 500 Auto-Repair • User Manager • Obsidian Theme • Uninstaller
 # ==============================================================================
 
 set -o pipefail
@@ -16,6 +17,16 @@ cleanup() {
 }
 trap 'cleanup; echo ""; exit 0' INT TERM
 trap 'cleanup' EXIT
+
+# Auto-detect working UTF-8 locale so box borders never break
+for _loc in "${LC_ALL:-}" "${LANG:-}" "C.UTF-8" "C.utf8" "en_US.UTF-8" "en_US.utf8"; do
+    [[ -z "$_loc" ]] && continue
+    if [[ $(LC_ALL="$_loc" bash -c 's="█"; echo ${#s}' 2>/dev/null) == "1" ]]; then
+        export LC_ALL="$_loc"
+        break
+    fi
+done
+unset _loc
 
 # Neon Cyber Color Palette (SPARK TECH | SKA)
 M="\e[95m"
@@ -36,7 +47,7 @@ HR=$(printf '═%.0s' $(seq 1 "$BOX_W"))
 THIN=$(printf '─%.0s' $(seq 1 71))
 LINE=$(printf '─%.0s' $(seq 1 "$BOX_W"))
 
-# Global Configuration (Official Paymenter Release — Zero Third-Party Installer)
+# Global Configuration (Official Paymenter Release)
 PAYMENTER_DIR="/var/www/paymenter"
 PAYMENTER_RELEASE_URL="https://github.com/paymenter/paymenter/releases/latest/download/paymenter.tar.gz"
 NGINX_CONF="/etc/nginx/sites-available/paymenter.conf"
@@ -196,7 +207,7 @@ print_section() {
 }
 
 # ==========================================================
-# SHARED HELPERS (COMPOSER, .ENV, PHP/NGINX, ADMIN USER)
+# SHARED HELPERS (REDIS GPG, COMPOSER, COLLATION, PROXY, PERMS)
 # ==========================================================
 generate_random_password() {
     local len="${1:-16}"
@@ -221,17 +232,71 @@ update_env_file() {
     fi
 }
 
-ensure_composer_installed() {
-    export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
-    if command -v composer >/dev/null 2>&1; then
+fix_broken_redis_repo() {
+    # Remove revoked packages.redis.io GPG key/repo (NO_PUBKEY 1DAFBC586C45B649) before apt-get update
+    if grep -rqs "packages.redis.io" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+        local f
+        for f in /usr/share/keyrings/* /etc/apt/keyrings/* /etc/apt/trusted.gpg.d/*; do
+            [[ -f "$f" ]] && gpg --show-keys "$f" 2>/dev/null | grep -q "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C" && rm -f "$f"
+        done
+        grep -rl "packages.redis.io" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f
+        sed -i '/packages\.redis\.io/d' /etc/apt/sources.list 2>/dev/null || true
+    fi
+}
+
+fix_mariadb_collation() {
+    [[ ! -d "$PAYMENTER_DIR" ]] && return 0
+    update_env_file "DB_CHARSET" "utf8mb4" "${PAYMENTER_DIR}/.env"
+    update_env_file "DB_COLLATION" "utf8mb4_unicode_ci" "${PAYMENTER_DIR}/.env"
+    if [[ -f "${PAYMENTER_DIR}/config/database.php" ]]; then
+        sed -i -e "s/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g" \
+               -e "s/utf8mb4_uca1400_ai_ci/utf8mb4_unicode_ci/g" \
+               "${PAYMENTER_DIR}/config/database.php"
+    fi
+}
+
+ensure_app_key_safe() {
+    local env_file="${PAYMENTER_DIR}/.env"
+    [[ ! -f "$env_file" ]] && return 0
+    local cur_key
+    cur_key=$(grep -E '^APP_KEY=' "$env_file" 2>/dev/null | tail -n 1 | cut -d'=' -f2- | tr -d "\"'\r\n ")
+    if [[ -n "$cur_key" && "${#cur_key}" -ge 32 ]]; then
         return 0
     fi
-    if [[ -x /usr/local/bin/composer ]]; then
+    rm -f "${PAYMENTER_DIR}/bootstrap/cache/config.php"
+    if ! grep -q '^APP_KEY=' "$env_file" 2>/dev/null; then
+        printf 'APP_KEY=\n' >> "$env_file"
+    fi
+    (cd "$PAYMENTER_DIR" && php artisan key:generate --force --no-interaction >/dev/null 2>&1) || true
+    cur_key=$(grep -E '^APP_KEY=' "$env_file" 2>/dev/null | tail -n 1 | cut -d'=' -f2- | tr -d "\"'\r\n ")
+    if [[ -z "$cur_key" || "${#cur_key}" -lt 32 ]]; then
+        update_env_file "APP_KEY" "base64:$(openssl rand -base64 32 | tr -d '\r\n')" "$env_file"
+    fi
+}
+
+ensure_composer_installed() {
+    export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
+    if command -v composer >/dev/null 2>&1 || [[ -x /usr/local/bin/composer ]]; then
         return 0
     fi
     curl -fsSL https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer || return 1
     chmod +x /usr/local/bin/composer
     command -v composer >/dev/null 2>&1 || [[ -x /usr/local/bin/composer ]]
+}
+
+ensure_modern_nodejs() {
+    local n_major=0
+    if command -v node >/dev/null 2>&1; then
+        n_major=$(node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')
+        [[ ! "$n_major" =~ ^[0-9]+$ ]] && n_major=0
+    fi
+    if (( n_major >= 18 )) && command -v npm >/dev/null 2>&1; then
+        return 0
+    fi
+    export DEBIAN_FRONTEND=noninteractive
+    fix_broken_redis_repo
+    apt-get remove -y -qq libnode-dev nodejs-doc >/dev/null 2>&1 || true
+    curl -fsSL https://deb.nodesource.com/setup_20.x | bash - && apt-get install -y -qq nodejs
 }
 
 get_composer_bin() {
@@ -274,6 +339,33 @@ tune_php_upload_limits() {
             -e 's/^\s*;?\s*memory_limit\s*=.*/memory_limit = 512M/' \
             "$ini"
     done
+    mkdir -p /etc/nginx/conf.d
+    echo 'client_max_body_size 100M;' > /etc/nginx/conf.d/99-paymenter-upload.conf
+}
+
+finalize_paymenter_runtime() {
+    # Prevents white-screen, 500 permission errors, missing assets & proxy mixed-content
+    cd "$PAYMENTER_DIR" || return 1
+    mkdir -p storage/framework/{sessions,views,cache} storage/logs storage/app/public bootstrap/cache
+    fix_mariadb_collation
+    ensure_app_key_safe
+    update_env_file "TRUSTED_PROXIES" "*" "${PAYMENTER_DIR}/.env"
+
+    rm -f bootstrap/cache/*.php
+    php artisan storage:link --no-interaction >/dev/null 2>&1 || true
+    php artisan filament:assets --no-interaction >/dev/null 2>&1 || true
+    php artisan optimize:clear >/dev/null 2>&1 || true
+    php artisan view:clear >/dev/null 2>&1 || true
+    php artisan config:clear >/dev/null 2>&1 || true
+    php artisan cache:clear >/dev/null 2>&1 || true
+    php artisan config:cache >/dev/null 2>&1 || true
+    php artisan queue:restart >/dev/null 2>&1 || true
+
+    chown -R www-data:www-data "$PAYMENTER_DIR"
+    chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache"
+    chmod -R a+rX "${PAYMENTER_DIR}/public" 2>/dev/null || true
+    tune_php_upload_limits
+    restart_web_php_services
 }
 
 create_paymenter_admin_php() {
@@ -295,11 +387,14 @@ if (!$u) {
     $u = new App\Models\User();
     $u->email = $email;
 }
-$u->first_name = $first;
-$u->last_name  = $last;
-$u->password   = Illuminate\Support\Facades\Hash::make($pass);
-
 $schema = Illuminate\Support\Facades\Schema::class;
+if ($schema::hasColumn("users", "first_name")) $u->first_name = $first;
+if ($schema::hasColumn("users", "last_name"))  $u->last_name  = $last;
+if ($schema::hasColumn("users", "name") && !$schema::hasColumn("users", "first_name")) {
+    $u->name = trim($first . " " . $last);
+}
+$u->password = Illuminate\Support\Facades\Hash::make($pass);
+
 if ($schema::hasColumn("users", "role_id")) {
     $roleId = 1;
     if (class_exists("App\\Models\\Role")) {
@@ -321,13 +416,29 @@ echo "ADMIN_OK\n";
 
 write_paymenter_nginx() {
     local domain="$1"
-    local mode="${2:-ssl}"   # ssl | http
+    local mode="${2:-tunnel}"   # tunnel | ssl | http
     local cert_full="${3:-${CERT_DIR}/fullchain.pem}"
     local cert_key="${4:-${CERT_DIR}/privkey.pem}"
     local php_sock
     php_sock=$(detect_php_fpm_sock)
 
-    if [[ "$mode" == "http" ]]; then
+    if [[ "$mode" == "tunnel" || "$mode" == "http" ]]; then
+        local https_directive=""
+        if [[ "$mode" == "tunnel" ]]; then
+            # Cloudflare Tunnel / Reverse Proxy terminates HTTPS externally -> pass HTTPS=on to PHP
+            https_directive="        fastcgi_param HTTPS on;"
+        else
+            https_directive='        fastcgi_param HTTPS $fastcgi_https;'
+        fi
+
+        local map_block=""
+        if [[ "$mode" == "http" ]]; then
+            map_block='    set $fastcgi_https "";
+    if ($http_x_forwarded_proto = "https") {
+        set $fastcgi_https "on";
+    }'
+        fi
+
         cat <<EOF > "$NGINX_CONF"
 server {
     listen 80;
@@ -339,6 +450,8 @@ server {
     client_max_body_size 100m;
     client_body_timeout 120s;
     sendfile off;
+
+${map_block}
 
     add_header X-Content-Type-Options nosniff;
     add_header X-Frame-Options SAMEORIGIN;
@@ -353,6 +466,7 @@ server {
         fastcgi_pass unix:${php_sock};
         fastcgi_index index.php;
         fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+${https_directive}
         fastcgi_param PHP_VALUE "upload_max_filesize=100M \n post_max_size=100M";
         fastcgi_param HTTP_PROXY "";
         fastcgi_intercept_errors off;
@@ -419,6 +533,7 @@ ${http2_line}
         fastcgi_pass unix:${php_sock};
         fastcgi_index index.php;
         fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_param HTTPS on;
         fastcgi_param PHP_VALUE "upload_max_filesize=100M \n post_max_size=100M";
         fastcgi_param HTTP_PROXY "";
         fastcgi_intercept_errors off;
@@ -502,12 +617,13 @@ show_menu() {
     box_row "$C" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'PAYMENTER CONTROL CENTER')${N}${D}$(printf '%24.24s' '[ SPARK TECH | SKA ]')${N}"
     echo -e " ${C}╠${HR}╣${N}"
     box_empty "$C"
-    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Install Paymenter (Official)')${N}${D}$(printf '%26.26s' 'Native Stack + SSL + Admin')${N}"
+    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Install Paymenter (Official)')${N}${D}$(printf '%26.26s' 'Stack + Tunnel/SSL + 100M')${N}"
     box_row "$C" " ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' 'User Management')${N}${D}$(printf '%26.26s' 'Custom / Auto Admin User')${N}"
     box_row "$C" " ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Update Paymenter')${N}${D}$(printf '%26.26s' 'Auto Composer + Safe Upd')${N}"
-    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Domain & SSL Manager')${N}${D}$(printf '%26.26s' 'Change Domain / Certbot')${N}"
+    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Domain & SSL Manager')${N}${D}$(printf '%26.26s' 'Tunnel / Certbot / SSL')${N}"
     box_row "$C" " ${V}${BOLD}[5]${N}  ${V}▸${N} ${W}$(printf '%-34.34s' 'Theme Manager (Obsidian)')${N}${D}$(printf '%26.26s' 'Install / Uninstall Theme')${N}"
-    box_row "$C" " ${R}${BOLD}[6]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Uninstall Paymenter')${N}${D}$(printf '%26.26s' 'Remove Files, DB & Nginx')${N}"
+    box_row "$C" " ${M}${BOLD}[6]${N}  ${M}▸${N} ${W}$(printf '%-34.34s' 'Fix White-Screen / 500 Error')${N}${D}$(printf '%26.26s' 'Perms, HTTPS, Theme & Logs')${N}"
+    box_row "$C" " ${R}${BOLD}[7]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Uninstall Paymenter')${N}${D}$(printf '%26.26s' 'Remove Files, DB & Nginx')${N}"
     box_empty "$C"
     echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
     box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Exit Paymenter Manager')${N}${D}$(printf '%26.26s' 'Close Session')${N}"
@@ -528,18 +644,6 @@ show_sub_header() {
 # ==========================================================
 # OPTION [1]: OFFICIAL PAYMENTER INSTALLER (NATIVE STACK)
 # ==========================================================
-fix_broken_redis_repo() {
-    # Fix revoked packages.redis.io GPG key (NO_PUBKEY 1DAFBC586C45B649) if present on VPS
-    if grep -rqs "packages.redis.io" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
-        local f
-        for f in /usr/share/keyrings/* /etc/apt/keyrings/* /etc/apt/trusted.gpg.d/*; do
-            [[ -f "$f" ]] && gpg --show-keys "$f" 2>/dev/null | grep -q "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C" && rm -f "$f"
-        done
-        grep -rl "packages.redis.io" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f
-        sed -i '/packages\.redis\.io/d' /etc/apt/sources.list 2>/dev/null || true
-    fi
-}
-
 install_paymenter_pkgs() {
     export DEBIAN_FRONTEND=noninteractive
     fix_broken_redis_repo
@@ -579,6 +683,8 @@ install_paymenter_pkgs() {
         "php${PHP_VERSION}-gd" "php${PHP_VERSION}-intl" \
         mariadb-server nginx redis-server certbot python3-certbot-nginx || return 1
 
+    apt-get install -y -qq "php${PHP_VERSION}-redis" >/dev/null 2>&1 || true
+
     update-alternatives --set php "/usr/bin/php${PHP_VERSION}" >/dev/null 2>&1 || true
     tune_php_upload_limits
 
@@ -593,7 +699,7 @@ install_paymenter() {
     show_sub_header "INSTALL PAYMENTER (OFFICIAL STACK)" "$G"
     get_sys_info
 
-    local domain email first_name last_name admin_pass db_name db_user db_pass ssl_mode proto="https" ssl_label="Self-Signed HTTPS"
+    local domain email first_name last_name admin_pass db_name db_user db_pass ssl_mode proto="https" ng_mode="tunnel" ssl_label="Cloudflare Tunnel (Port 80 + HTTPS)"
 
     echo -ne " ${C}▸ ${W}Billing Domain / IP ${D}[Default: ${SYS_IP}]${W}: ${C}"
     read -r domain; printf "${N}"
@@ -640,17 +746,19 @@ install_paymenter() {
 
     echo ""
     echo -e " ${C}╔${HR}╗${N}"
-    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Self-Signed HTTPS (Default)')${N}${D}$(printf '%26.26s' 'Best for Cloudflare/Tunnel')${N}"
-    box_row "$C" " ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' "Let's Encrypt SSL (Certbot)")${N}${D}$(printf '%26.26s' 'Needs Domain DNS A-Record')${N}"
-    box_row "$C" " ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'HTTP Only (Port 80)')${N}${D}$(printf '%26.26s' 'No SSL / Local Proxy')${N}"
+    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Cloudflare Tunnel / Proxy (80)')${N}${D}$(printf '%26.26s' 'Zero Redirect & White-Fix')${N}"
+    box_row "$C" " ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' 'Self-Signed HTTPS (Port 443)')${N}${D}$(printf '%26.26s' 'For Cloudflare Full SSL')${N}"
+    box_row "$C" " ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' "Let's Encrypt SSL (Certbot)")${N}${D}$(printf '%26.26s' 'Needs Domain DNS A-Record')${N}"
+    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Plain HTTP Only (Port 80)')${N}${D}$(printf '%26.26s' 'Direct IP / Local Access')${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
 
-    echo -ne " ${C}▸ ${W}Select SSL Mode ${D}[Default: 1]${W}: ${G}"
+    echo -ne " ${C}▸ ${W}Select Connection / SSL Mode ${D}[Default: 1]${W}: ${G}"
     read -r ssl_mode; printf "${N}"
     case "${ssl_mode:-1}" in
-        2) proto="https"; ssl_label="Let's Encrypt SSL" ;;
-        3) proto="http";  ssl_label="HTTP Only (Port 80)" ;;
-        *) ssl_mode="1"; proto="https"; ssl_label="Self-Signed HTTPS" ;;
+        2) proto="https"; ng_mode="ssl";    ssl_label="Self-Signed HTTPS (443)" ;;
+        3) proto="https"; ng_mode="ssl";    ssl_label="Let's Encrypt SSL (Certbot)" ;;
+        4) proto="http";  ng_mode="http";   ssl_label="Plain HTTP Only (80)" ;;
+        *) ssl_mode="1"; proto="https"; ng_mode="tunnel"; ssl_label="Cloudflare Tunnel (80 + HTTPS)" ;;
     esac
 
     echo ""
@@ -660,7 +768,7 @@ install_paymenter() {
     box_row "$Y" "${C}▸${N} ${D}Panel URL :${N} ${W}${proto}://${domain}${N}"
     box_row "$Y" "${C}▸${N} ${D}Admin     :${N} ${G}${email}${N} ${D}(${first_name} ${last_name})${N}"
     box_row "$Y" "${C}▸${N} ${D}Database  :${N} ${W}${db_name} / ${db_user}${N}"
-    box_row "$Y" "${C}▸${N} ${D}SSL Mode  :${N} ${C}${ssl_label}${N} ${D}│ Upload Limit: 100M${N}"
+    box_row "$Y" "${C}▸${N} ${D}Mode      :${N} ${C}${ssl_label}${N} ${D}│ Limit: 100M${N}"
     echo -e " ${Y}╚${HR}╝${N}\n"
 
     echo -ne " ${G}▸ ${W}Start Official Paymenter installation? ${D}(Y/n)${W}: ${G}"
@@ -677,6 +785,7 @@ install_paymenter() {
         curl -fsSL -o paymenter.tar.gz "$PAYMENTER_RELEASE_URL" || return 1
         tar -xzf paymenter.tar.gz || return 1
         rm -f paymenter.tar.gz
+        mkdir -p storage/framework/{sessions,views,cache} storage/logs storage/app/public bootstrap/cache
         chmod -R 775 storage bootstrap/cache 2>/dev/null || true
     }
     run_step 2 6 "Downloading & extracting Paymenter" _dl_paymenter || return 1
@@ -704,19 +813,14 @@ install_paymenter() {
         update_env_file "APP_ENV" "production" "${PAYMENTER_DIR}/.env"
         update_env_file "APP_DEBUG" "false" "${PAYMENTER_DIR}/.env"
         update_env_file "APP_URL" "${proto}://${domain}" "${PAYMENTER_DIR}/.env"
+        update_env_file "TRUSTED_PROXIES" "*" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_CONNECTION" "mysql" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_HOST" "127.0.0.1" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_PORT" "3306" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_DATABASE" "${db_name}" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_USERNAME" "${db_user}" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_PASSWORD" "\"${db_pass}\"" "${PAYMENTER_DIR}/.env"
-        update_env_file "DB_CHARSET" "utf8mb4" "${PAYMENTER_DIR}/.env"
-        update_env_file "DB_COLLATION" "utf8mb4_unicode_ci" "${PAYMENTER_DIR}/.env"
-
-        # Guarantee MariaDB 10.x/11.x compatibility even if config/database.php hardcodes MySQL 8 / MariaDB 11.4 collations
-        if [[ -f "${PAYMENTER_DIR}/config/database.php" ]]; then
-            sed -i -e "s/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g" -e "s/utf8mb4_uca1400_ai_ci/utf8mb4_unicode_ci/g" "${PAYMENTER_DIR}/config/database.php"
-        fi
+        fix_mariadb_collation
 
         ensure_composer_installed || return 1
         local cbin
@@ -725,23 +829,14 @@ install_paymenter() {
             COMPOSER_ALLOW_SUPERUSER=1 "$cbin" install --no-dev --optimize-autoloader --no-interaction || return 1
         fi
 
-        rm -f bootstrap/cache/*.php
-        php artisan key:generate --force --no-interaction || true
-        if ! grep -qE '^APP_KEY=base64:.{20,}' .env 2>/dev/null; then
-            update_env_file "APP_KEY" "base64:$(openssl rand -base64 32 | tr -d '\r\n')" "${PAYMENTER_DIR}/.env"
-        fi
-
+        ensure_app_key_safe
         php artisan storage:link --no-interaction >/dev/null 2>&1 || true
         php artisan migrate --force --seed --no-interaction || return 1
         create_paymenter_admin_php "$email" "$admin_pass" "$first_name" "$last_name" | grep -q "ADMIN_OK" || return 1
-        php artisan optimize:clear >/dev/null 2>&1 || true
-        php artisan config:cache >/dev/null 2>&1 || true
-        chown -R www-data:www-data "$PAYMENTER_DIR"
-        chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache"
     }
     run_step 4 6 "Running migrations, APP_KEY & admin user" _configure_paymenter_app || return 1
 
-    print_section "04" "QUEUE WORKER, CRONTAB, NGINX & SSL"
+    print_section "04" "QUEUE WORKER, CRONTAB, NGINX & RUNTIME POLISH"
     _setup_paymenter_worker() {
         local cron_line="* * * * * /usr/bin/php ${PAYMENTER_DIR}/artisan schedule:run >> /dev/null 2>&1"
         (crontab -l 2>/dev/null | grep -v 'paymenter/artisan schedule:run' || true; echo "$cron_line") | crontab -
@@ -772,9 +867,11 @@ EOF
     local cert_key="${CERT_DIR}/privkey.pem"
 
     _setup_paymenter_web() {
-        if [[ "$ssl_mode" == "3" ]]; then
+        if [[ "$ssl_mode" == "1" ]]; then
+            write_paymenter_nginx "$domain" "tunnel" || return 1
+        elif [[ "$ssl_mode" == "4" ]]; then
             write_paymenter_nginx "$domain" "http" || return 1
-        elif [[ "$ssl_mode" == "2" ]]; then
+        elif [[ "$ssl_mode" == "3" ]]; then
             systemctl stop nginx 2>/dev/null || true
             if certbot certonly --standalone --non-interactive --agree-tos --email "$email" -d "$domain" && \
                [[ -f "/etc/letsencrypt/live/${domain}/fullchain.pem" ]]; then
@@ -795,9 +892,9 @@ EOF
                 -keyout "$cert_key" -out "$cert_full" || return 1
             write_paymenter_nginx "$domain" "ssl" "$cert_full" "$cert_key" || return 1
         fi
-        restart_web_php_services
+        finalize_paymenter_runtime
     }
-    run_step 6 6 "Configuring Nginx (100M limit) & SSL" _setup_paymenter_web || return 1
+    run_step 6 6 "Configuring Nginx, assets & permissions" _setup_paymenter_web || return 1
 
     cat <<EOF > "$ADMIN_FILE"
 ========================================
@@ -823,9 +920,13 @@ EOF
     echo -e " ${G}╠${HR}╣${N}"
     box_empty "$G"
     box_row "$G" "${C}▸${N} ${D}Panel URL :${N} ${G}${BOLD}${proto}://${domain}${N}"
+    box_row "$G" "${C}▸${N} ${D}Admin URL :${N} ${C}${proto}://${domain}/admin${N}"
     box_row "$G" "${C}▸${N} ${D}Admin     :${N} ${W}${email}${N}"
     box_row "$G" "${C}▸${N} ${D}Password  :${N} ${Y}${BOLD}${admin_pass}${N}"
     box_row "$G" "${C}▸${N} ${D}Saved To  :${N} ${C}${ADMIN_FILE}${N}"
+    if [[ "$ssl_mode" == "1" ]]; then
+        box_row "$G" "${Y}▸${N} ${D}Tunnel Tip:${N} ${W}Point Cloudflare Tunnel Service to ${G}http://localhost:80${N}"
+    fi
     box_empty "$G"
     echo -e " ${G}╚${HR}╝${N}"
 }
@@ -927,6 +1028,7 @@ update_paymenter() {
         curl -fsSL "$PAYMENTER_RELEASE_URL" -o /tmp/paymenter_latest.tar.gz || return 1
         tar -xzf /tmp/paymenter_latest.tar.gz -C "$PAYMENTER_DIR" || { rm -f /tmp/paymenter_latest.tar.gz; return 1; }
         rm -f /tmp/paymenter_latest.tar.gz
+        mkdir -p storage/framework/{sessions,views,cache} storage/logs storage/app/public bootstrap/cache
         chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache" 2>/dev/null || true
     }
 
@@ -941,34 +1043,21 @@ update_paymenter() {
     _upd_step3() {
         cd "$PAYMENTER_DIR" || return 1
         rm -f bootstrap/cache/*.php
-        update_env_file "DB_CHARSET" "utf8mb4" "${PAYMENTER_DIR}/.env"
-        update_env_file "DB_COLLATION" "utf8mb4_unicode_ci" "${PAYMENTER_DIR}/.env"
-        if [[ -f "${PAYMENTER_DIR}/config/database.php" ]]; then
-            sed -i -e "s/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g" -e "s/utf8mb4_uca1400_ai_ci/utf8mb4_unicode_ci/g" "${PAYMENTER_DIR}/config/database.php"
-        fi
+        fix_mariadb_collation
         php artisan storage:link --no-interaction >/dev/null 2>&1 || true
         php artisan migrate --force --seed --no-interaction || return 1
-        php artisan optimize:clear >/dev/null 2>&1 || true
-        php artisan view:clear >/dev/null 2>&1 || true
-        php artisan config:clear >/dev/null 2>&1 || true
-        php artisan cache:clear >/dev/null 2>&1 || true
-        php artisan config:cache >/dev/null 2>&1 || true
     }
 
     _upd_step4() {
         cd "$PAYMENTER_DIR" || return 1
-        php artisan queue:restart >/dev/null 2>&1 || true
         php artisan up >/dev/null 2>&1 || rm -f storage/framework/down 2>/dev/null || true
-        chown -R www-data:www-data "$PAYMENTER_DIR"
-        chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache"
-        tune_php_upload_limits
-        restart_web_php_services
+        finalize_paymenter_runtime
     }
 
     run_step 1 4 "Enabling maintenance & downloading" _upd_step1 || { _recover_up; return 1; }
     run_step 2 4 "Auto-Composer & dependencies" _upd_step2 || { _recover_up; return 1; }
-    run_step 3 4 "Running migrations & caching config" _upd_step3 || { _recover_up; return 1; }
-    run_step 4 4 "Fixing perms, workers & bringing UP" _upd_step4 || { _recover_up; return 1; }
+    run_step 3 4 "Running migrations & collation fix" _upd_step3 || { _recover_up; return 1; }
+    run_step 4 4 "Assets, perms, workers & bringing UP" _upd_step4 || { _recover_up; return 1; }
 
     echo -e "\n ${D}${LINE}${N}"
     echo -e " ${G}${BOLD}✓ PAYMENTER UPDATED SUCCESSFULLY${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
@@ -996,35 +1085,46 @@ domain_ssl_manager() {
 
     echo ""
     echo -e " ${C}╔${HR}╗${N}"
-    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' "Let's Encrypt SSL (Certbot)")${N}${D}$(printf '%26.26s' 'Auto Free Trusted SSL')${N}"
-    box_row "$C" " ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Self-Signed SSL Certificate')${N}${D}$(printf '%26.26s' 'For Cloudflare Full/Tunnel')${N}"
-    box_row "$C" " ${C}${BOLD}[3]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' 'HTTP Only (No SSL)')${N}${D}$(printf '%26.26s' 'Port 80 Direct / Proxy')${N}"
+    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Cloudflare Tunnel / Proxy (80)')${N}${D}$(printf '%26.26s' 'Port 80 + HTTPS APP_URL')${N}"
+    box_row "$C" " ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' "Let's Encrypt SSL (Certbot)")${N}${D}$(printf '%26.26s' 'Auto Free Trusted SSL')${N}"
+    box_row "$C" " ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Self-Signed SSL (Port 443)')${N}${D}$(printf '%26.26s' 'For Cloudflare Full SSL')${N}"
+    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Plain HTTP Only (Port 80)')${N}${D}$(printf '%26.26s' 'Direct IP / No SSL')${N}"
     box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Cancel')${N}${D}$(printf '%26.26s' 'Back to Menu')${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
 
-    echo -ne " ${C}▸ ${W}Select SSL Mode ${D}(0-3)${W}: ${G}"
+    echo -ne " ${C}▸ ${W}Select SSL Mode ${D}(0-4)${W}: ${G}"
     read -r ssl_mode
     printf "${N}\n"
 
-    local cert_full="" cert_key="" proto="https" ng_mode="ssl"
+    local cert_full="" cert_key="" proto="https" ng_mode="tunnel"
     case "$ssl_mode" in
         1)
+            proto="https"
+            ng_mode="tunnel"
+            ;;
+        2)
+            proto="https"
+            ng_mode="ssl"
             echo -ne " ${C}▸ ${W}Admin Email for Let's Encrypt ${D}[Default: admin@${new_domain}]${W}: ${C}"
             read -r le_email
             printf "${N}"
             le_email=$(ascii_clean "${le_email:-admin@${new_domain}}")
 
-            run_step 1 3 "Installing Certbot & issuing SSL" bash -c "
+            _issue_le_cert() {
                 export DEBIAN_FRONTEND=noninteractive
+                fix_broken_redis_repo
                 command -v certbot >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq certbot)
                 systemctl stop nginx 2>/dev/null || true
-                certbot certonly --standalone --non-interactive --agree-tos --email '${le_email}' -d '${new_domain}'
-            " || { systemctl start nginx 2>/dev/null || true; return 1; }
+                certbot certonly --standalone --non-interactive --agree-tos --email "$le_email" -d "$new_domain"
+            }
+            run_step 1 3 "Installing Certbot & issuing SSL" _issue_le_cert || { systemctl start nginx 2>/dev/null || true; return 1; }
 
             cert_full="/etc/letsencrypt/live/${new_domain}/fullchain.pem"
             cert_key="/etc/letsencrypt/live/${new_domain}/privkey.pem"
             ;;
-        2)
+        3)
+            proto="https"
+            ng_mode="ssl"
             run_step 1 3 "Generating Self-Signed SSL cert" bash -c "
                 mkdir -p '${CERT_DIR}' &&
                 openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 \
@@ -1035,7 +1135,7 @@ domain_ssl_manager() {
             cert_full="${CERT_DIR}/fullchain.pem"
             cert_key="${CERT_DIR}/privkey.pem"
             ;;
-        3)
+        4)
             proto="http"
             ng_mode="http"
             ;;
@@ -1051,15 +1151,10 @@ domain_ssl_manager() {
     _upd_domain_env() {
         cd "$PAYMENTER_DIR" || return 1
         update_env_file "APP_URL" "${proto}://${new_domain}" "${PAYMENTER_DIR}/.env"
-        php artisan config:clear >/dev/null 2>&1 || true
-        php artisan cache:clear >/dev/null 2>&1 || true
-        php artisan config:cache >/dev/null 2>&1 || true
-        chown -R www-data:www-data "$PAYMENTER_DIR"
-        chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache"
-        systemctl restart paymenter.service 2>/dev/null || true
+        finalize_paymenter_runtime
     }
 
-    run_step 2 3 "Updating .env APP_URL & caches" _upd_domain_env || return 1
+    run_step 2 3 "Updating .env APP_URL & runtime" _upd_domain_env || return 1
     run_step 3 3 "Updating Nginx config & restarting" write_paymenter_nginx "$new_domain" "$ng_mode" "$cert_full" "$cert_key" || return 1
 
     echo ""
@@ -1067,6 +1162,9 @@ domain_ssl_manager() {
     box_row "$G" "${G}${BOLD}✓ DOMAIN & SSL UPDATED${N}                           ${M}${BOLD}SPARK TECH | SKA${N}"
     echo -e " ${G}╠${HR}╣${N}"
     box_row "$G" "${C}▸${N} ${D}Live Panel URL :${N} ${W}${BOLD}${proto}://${new_domain}${N}"
+    if [[ "$ng_mode" == "tunnel" ]]; then
+        box_row "$G" "${Y}▸${N} ${D}Tunnel Service :${N} ${G}http://localhost:80${N} ${D}(HTTPS header auto-enabled)${N}"
+    fi
     echo -e " ${G}╚${HR}╝${N}"
 }
 
@@ -1081,12 +1179,13 @@ install_theme_obsidian() {
         return 1
     fi
 
-    run_step 1 4 "Installing git, unzip, Node.js & npm" bash -c "
+    _theme_deps() {
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update -qq &&
-        apt-get install -y -qq git unzip curl &&
-        (command -v npm >/dev/null 2>&1 || apt-get install -y -qq nodejs npm)
-    " || return 1
+        fix_broken_redis_repo
+        apt-get update -qq && apt-get install -y -qq git unzip curl || return 1
+        ensure_modern_nodejs || return 1
+    }
+    run_step 1 4 "Installing git, unzip & Node.js 20" _theme_deps || return 1
 
     run_step 2 4 "Cloning theme repo & extracting files" bash -c "
         rm -rf '${TMP_THEME_DIR}' &&
@@ -1117,14 +1216,13 @@ install_theme_obsidian() {
         (npm run build obsidian || npm run build)
     " || return 1
 
-    run_step 4 4 "Migrating DB, clearing cache & perms" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        php artisan migrate --force &&
-        php artisan view:clear &&
-        php artisan cache:clear &&
-        chown -R www-data:www-data '${PAYMENTER_DIR}' &&
-        chmod -R 775 '${PAYMENTER_DIR}/storage' '${PAYMENTER_DIR}/bootstrap/cache'
-    " || return 1
+    _theme_finalize() {
+        cd "$PAYMENTER_DIR" || return 1
+        fix_mariadb_collation
+        php artisan migrate --force --no-interaction || return 1
+        finalize_paymenter_runtime
+    }
+    run_step 4 4 "Migrating DB, clearing cache & perms" _theme_finalize || return 1
 
     echo -e "\n ${D}${LINE}${N}"
     echo -e " ${G}${BOLD}✓ OBSIDIAN / THAME THEME INSTALLED${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
@@ -1148,20 +1246,27 @@ uninstall_theme_obsidian() {
         rm -rf '${PAYMENTER_DIR}/themes/thame' '${PAYMENTER_DIR}/themes/obsidian' '${PAYMENTER_DIR}/extensions/Others/pages'
     " || return 1
 
-    run_step 2 3 "Rebuilding default Paymenter assets" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        npm install &&
-        npm run build
-    " || return 1
+    _rebuild_default_theme() {
+        cd "$PAYMENTER_DIR" || return 1
+        ensure_modern_nodejs || return 1
+        npm install && npm run build
+    }
+    run_step 2 3 "Rebuilding default Paymenter assets" _rebuild_default_theme || return 1
 
-    run_step 3 3 "Clearing caches & fixing permissions" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        php artisan view:clear &&
-        php artisan cache:clear &&
-        php artisan config:clear &&
-        chown -R www-data:www-data '${PAYMENTER_DIR}' &&
-        chmod -R 775 '${PAYMENTER_DIR}/storage' '${PAYMENTER_DIR}/bootstrap/cache'
-    " || return 1
+    _reset_theme_db() {
+        cd "$PAYMENTER_DIR" || return 1
+        php -r '
+require "vendor/autoload.php";
+$app = require_once "bootstrap/app.php";
+$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+$kernel->bootstrap();
+if (Illuminate\Support\Facades\Schema::hasTable("settings")) {
+    Illuminate\Support\Facades\DB::table("settings")->where("key", "theme")->update(["value" => "default"]);
+}
+' >/dev/null 2>&1 || true
+        finalize_paymenter_runtime
+    }
+    run_step 3 3 "Resetting default theme, caches & perms" _reset_theme_db || return 1
 
     echo -e "\n ${D}${LINE}${N}"
     echo -e " ${G}${BOLD}✓ THEME UNINSTALLED (DEFAULT RESTORED)${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
@@ -1212,7 +1317,91 @@ theme_manager_menu() {
 }
 
 # ==========================================================
-# OPTION [6]: UNINSTALL PAYMENTER
+# OPTION [6]: ONE-CLICK WHITE-SCREEN & 500 ERROR AUTO-REPAIR
+# ==========================================================
+repair_paymenter() {
+    show_sub_header "FIX WHITE-SCREEN & 500 ERROR" "$M"
+
+    if [[ ! -d "$PAYMENTER_DIR" ]]; then
+        echo -e " ${R}✕ Paymenter not found in ${PAYMENTER_DIR}!${N}"
+        return 1
+    fi
+
+    local cur_url=""
+    cur_url=$(grep -E '^APP_URL=' "${PAYMENTER_DIR}/.env" 2>/dev/null | tail -n 1 | cut -d'=' -f2- | tr -d "\"' \r")
+    echo -e " ${C}▸${N} ${D}Current APP_URL :${N} ${W}${cur_url:-Not Set}${N}\n"
+
+    echo -ne " ${C}▸ ${W}Confirm HTTPS URL ${D}[Enter to keep/upgrade to https://]${W}: ${C}"
+    read -r fix_url; printf "${N}"
+    if [[ -n "$fix_url" ]]; then
+        fix_url=$(ascii_clean "$fix_url")
+        [[ "$fix_url" != http://* && "$fix_url" != https://* ]] && fix_url="https://${fix_url}"
+    elif [[ "$cur_url" == http://* ]]; then
+        echo -ne " ${Y}▸ ${W}Upgrade APP_URL from http:// to https:// (fixes Cloudflare white screen)? ${D}(Y/n)${W}: ${G}"
+        read -r up_https; printf "${N}"
+        if [[ ! "$up_https" =~ ^[Nn]$ ]]; then
+            fix_url="${cur_url/http:\/\//https:\/\/}"
+        else
+            fix_url="$cur_url"
+        fi
+    else
+        fix_url="$cur_url"
+    fi
+
+    echo -ne " ${C}▸ ${W}Also reset active theme back to 'default' (if custom theme broke)? ${D}(y/N)${W}: ${C}"
+    read -r rst_theme; printf "${N}\n"
+
+    _rep_step1() {
+        cd "$PAYMENTER_DIR" || return 1
+        [[ -n "$fix_url" ]] && update_env_file "APP_URL" "$fix_url" "${PAYMENTER_DIR}/.env"
+        fix_mariadb_collation
+        if [[ -f "$NGINX_CONF" ]] && [[ "$fix_url" == https://* ]]; then
+            grep -q 'fastcgi_param HTTPS' "$NGINX_CONF" || \
+                sed -i '/fastcgi_param SCRIPT_FILENAME/a \        fastcgi_param HTTPS on;' "$NGINX_CONF"
+        fi
+    }
+
+    _rep_step2() {
+        cd "$PAYMENTER_DIR" || return 1
+        ensure_composer_installed || true
+        if [[ ! -f vendor/autoload.php ]]; then
+            local cbin
+            cbin=$(get_composer_bin)
+            COMPOSER_ALLOW_SUPERUSER=1 "$cbin" install --no-dev --optimize-autoloader --no-interaction || return 1
+        fi
+        php artisan migrate --force --no-interaction || return 1
+        if [[ "$rst_theme" =~ ^[Yy]$ ]]; then
+            php -r '
+require "vendor/autoload.php";
+$app = require_once "bootstrap/app.php";
+$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+$kernel->bootstrap();
+if (Illuminate\Support\Facades\Schema::hasTable("settings")) {
+    Illuminate\Support\Facades\DB::table("settings")->where("key", "theme")->update(["value" => "default"]);
+}
+' >/dev/null 2>&1 || true
+        fi
+    }
+
+    _rep_step3() {
+        cd "$PAYMENTER_DIR" || return 1
+        php artisan up >/dev/null 2>&1 || rm -f storage/framework/down 2>/dev/null || true
+        finalize_paymenter_runtime
+    }
+
+    run_step 1 3 "Fixing APP_URL, HTTPS proxy & collation" _rep_step1 || return 1
+    run_step 2 3 "Verifying vendor, migrations & theme" _rep_step2 || return 1
+    run_step 3 3 "Fixing assets, storage perms & restart" _rep_step3 || return 1
+
+    echo -e "\n ${G}${BOLD}✓ REPAIR COMPLETE${N} ${D}│${N} ${W}Test in Incognito: ${C}${fix_url:-your domain}${N}"
+    if [[ -f "${PAYMENTER_DIR}/storage/logs/laravel.log" ]] && grep -q 'ERROR:' "${PAYMENTER_DIR}/storage/logs/laravel.log" 2>/dev/null; then
+        echo -e "\n ${Y}▸ Latest Laravel Error Entry (for reference):${N}"
+        grep 'ERROR:' "${PAYMENTER_DIR}/storage/logs/laravel.log" | tail -n 3 | sed 's/^/   /'
+    fi
+}
+
+# ==========================================================
+# OPTION [7]: UNINSTALL PAYMENTER
 # ==========================================================
 uninstall_paymenter() {
     show_sub_header "UNINSTALL PAYMENTER PANEL" "$R"
@@ -1257,7 +1446,7 @@ uninstall_paymenter() {
     "
 
     run_step 4 4 "Removing Nginx config & reloading" bash -c "
-        rm -f /etc/nginx/sites-enabled/paymenter.conf /etc/nginx/sites-available/paymenter.conf
+        rm -f /etc/nginx/sites-enabled/paymenter.conf /etc/nginx/sites-available/paymenter.conf /etc/nginx/conf.d/99-paymenter-upload.conf
         nginx -t 2>/dev/null && systemctl reload nginx 2>/dev/null || true
     "
 
@@ -1291,7 +1480,7 @@ while true; do
     show_header
     show_menu
 
-    echo -e " ${C}╔═[${M}${BOLD}PAYMENTER${N}${C}]═[${D}SELECT 0-6${C}]${N}"
+    echo -e " ${C}╔═[${M}${BOLD}PAYMENTER${N}${C}]═[${D}SELECT 0-7${C}]${N}"
     echo -ne " ${C}╚═${M}❯ ${W}"
     read -r choice
     printf "${N}"
@@ -1326,6 +1515,12 @@ while true; do
             theme_manager_menu
             ;;
         6)
+            transition_anim "Launching White-Screen & 500 Repair"
+            repair_paymenter
+            echo ""
+            read -rp " Press Enter to return to menu..."
+            ;;
+        7)
             transition_anim "Opening Paymenter Uninstaller"
             uninstall_paymenter
             echo ""
@@ -1336,7 +1531,7 @@ while true; do
             exit 0
             ;;
         *)
-            echo -e "\n ${R}✕ Invalid selection! Please choose 0-6.${N}"
+            echo -e "\n ${R}✕ Invalid selection! Please choose 0-7.${N}"
             sleep 0.9
             ;;
     esac
