@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # ==============================================================================
 #  PAYMENTER BILLING PANEL MANAGER — SPARK TECH | SKA
+#  Official Paymenter v1 Installer • Auto Composer Fix • User Manager
+#  Safe Updater • Domain & SSL Manager • Obsidian Theme • Uninstaller
 # ==============================================================================
+
+set -o pipefail
+export PATH="/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 TMP_LOG="/tmp/.spark_paymenter_$$.log"
 TMP_THEME_DIR="/tmp/.spark_paymenter_thame_$$"
@@ -31,16 +36,19 @@ HR=$(printf '═%.0s' $(seq 1 "$BOX_W"))
 THIN=$(printf '─%.0s' $(seq 1 71))
 LINE=$(printf '─%.0s' $(seq 1 "$BOX_W"))
 
-# Global Configuration
+# Global Configuration (Official Paymenter Release — Zero Third-Party Installer)
 PAYMENTER_DIR="/var/www/paymenter"
+PAYMENTER_RELEASE_URL="https://github.com/paymenter/paymenter/releases/latest/download/paymenter.tar.gz"
 NGINX_CONF="/etc/nginx/sites-available/paymenter.conf"
 CERT_DIR="/etc/certs/paymenter"
 ADMIN_FILE="/root/paymenter_admin.txt"
-INSTALL_URL="https://raw.githubusercontent.com/nobita329/Nobita-Cloud/refs/heads/main/panel/paymenter/install.sh"
+PHP_VERSION="8.3"
 THEME_REPO="https://github.com/nobita329/Thame.git"
 
 # Cached Telemetry
 SYS_OS=""
+SYS_OS_ID="linux"
+SYS_CODENAME=""
 SYS_RAM=""
 SYS_IP=""
 
@@ -78,7 +86,7 @@ check_root() {
 get_sys_info() {
     if [[ -z "$SYS_IP" ]]; then
         if command -v curl >/dev/null 2>&1; then
-            SYS_IP=$(curl -4fsS --max-time 2 https://api.ipify.org 2>/dev/null)
+            SYS_IP=$(curl -4fsS --max-time 2 https://api.ipify.org 2>/dev/null || true)
         fi
         [[ -z "$SYS_IP" ]] && SYS_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
         SYS_IP=$(ascii_clean "${SYS_IP:-localhost}")
@@ -88,17 +96,28 @@ get_sys_info() {
     if [[ -f /etc/os-release ]]; then
         # shellcheck disable=SC1091
         . /etc/os-release
+        SYS_OS_ID="${ID,,}"
+        SYS_CODENAME="${VERSION_CODENAME:-}"
         SYS_OS=$(ascii_clean "${NAME:-Linux}")
         SYS_OS="${SYS_OS%% *}"
         [[ -n "${VERSION_ID:-}" ]] && SYS_OS="${SYS_OS} ${VERSION_ID}"
     else
         SYS_OS="Linux"
+        SYS_OS_ID="linux"
+        SYS_CODENAME=""
     fi
+    [[ -z "$SYS_CODENAME" ]] && command -v lsb_release >/dev/null 2>&1 && SYS_CODENAME=$(lsb_release -cs 2>/dev/null || true)
     SYS_OS="${SYS_OS:0:14}"
 
     SYS_RAM=$(free -h 2>/dev/null | awk '/^Mem:/ {gsub(/i/,"",$3); gsub(/i/,"",$2); print $3"/"$2}')
     SYS_RAM=$(ascii_clean "${SYS_RAM:-N/A}")
     SYS_RAM="${SYS_RAM:0:12}"
+
+    local det_php
+    det_php=$(php -v 2>/dev/null | head -n 1 | awk '{print $2}' | cut -d'.' -f1,2)
+    if [[ "$det_php" == "8.3" || "$det_php" == "8.2" ]]; then
+        PHP_VERSION="$det_php"
+    fi
 }
 
 type_text() {
@@ -176,262 +195,192 @@ print_section() {
     echo -e " ${D}${LINE}${N}"
 }
 
-# Startup Splash Animation (PAYMENTER Logo — Exact 75-char inner box)
-startup_animation() {
-    clear
-    printf "\e[?25l"
-    echo ""
-    echo -e " ${C}╔${HR}╗${N}"
-    box_empty "$C"
-    box_row "$C" "             ${M}${BOLD}█▀█╗ ▄▀█╗ █ █╗ █▄ ▄█╗ █▀▀╗ █▄ █╗ ▀█▀╗ █▀▀╗ █▀█╗${N}"
-    box_row "$C" "             ${V}${BOLD}█▀▀╝ █▀█║ ▀█╔╝ █ ▀ █║ █▀▀╝ █ ▀█║  █╔╝ █▀▀╝ █▀▄╝${N}"
-    box_row "$C" "             ${B}${BOLD}▀╝   ▀ ▀╝  ▀╝  ▀   ▀╝ ▀▀▀╝ ▀  ▀╝  ▀╝  ▀▀▀╝ ▀ ▀╝${N}"
-    box_empty "$C"
-    echo -e " ${C}╠${HR}╣${N}"
-    box_row "$C" "     ${M}✦${N}  ${W}${BOLD}PAYMENTER MANAGER${N}  ${C}|${N}  ${W}BILLING SUITE${N}  ${C}|${N}  ${Y}${BOLD}SPARK TECH | SKA${N}  ${M}✦${N}"
-    echo -e " ${C}╚${HR}╝${N}\n"
-
-    local width=42
-    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
-    for ((p=0; p<=100; p+=5)); do
-        local filled=$((width * p / 100))
-        local empty=$((width - filled))
-        local fbar="" ebar=""
-        for ((i=0; i<filled; i++)); do fbar+="█"; done
-        for ((i=0; i<empty; i++)); do ebar+="░"; done
-        local sidx=$(( (p / 5) % ${#spin[@]} ))
-        printf "\r ${M}${spin[$sidx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${W}%3d%% ${D}Loading Paymenter Manager...${N}" "$p"
-        sleep 0.025
-    done
-    printf "\r ${G}✓ ${C}[${G}%s${C}] ${G}100%% ${W}SPARK TECH | SKA!          ${N}\n" "$(printf '█%.0s' {1..42})"
-    sleep 0.3
-    printf "\e[?25h"
-}
-
-show_header() {
-    clear
-    get_sys_info
-    local p_stat
-    if [[ -d "$PAYMENTER_DIR" ]]; then
-        p_stat="${G}● INSTALLED${N}"
+# ==========================================================
+# SHARED HELPERS (COMPOSER, .ENV, PHP/NGINX, ADMIN USER)
+# ==========================================================
+generate_random_password() {
+    local len="${1:-16}"
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -base64 48 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c "$len"
     else
-        p_stat="${R}○ NOT INSTALLED${N}"
+        head -c 64 /dev/urandom 2>/dev/null | tr -dc 'A-Za-z0-9' | head -c "$len"
     fi
-
-    echo ""
-    echo -e " ${M}╔${HR}╗${N}"
-    box_empty "$M"
-    box_row "$M" "             ${C}${BOLD}█▀█╗ ▄▀█╗ █ █╗ █▄ ▄█╗ █▀▀╗ █▄ █╗ ▀█▀╗ █▀▀╗ █▀█╗${N}"
-    box_row "$M" "             ${V}${BOLD}█▀▀╝ █▀█║ ▀█╔╝ █ ▀ █║ █▀▀╝ █ ▀█║  █╔╝ █▀▀╝ █▀▄╝${N}"
-    box_row "$M" "             ${B}${BOLD}▀╝   ▀ ▀╝  ▀╝  ▀   ▀╝ ▀▀▀╝ ▀  ▀╝  ▀╝  ▀▀▀╝ ▀ ▀╝${N}"
-    box_empty "$M"
-    echo -e " ${M}╠${HR}╣${N}"
-    box_row "$M" "${p_stat} ${D}│${N} ${D}OS:${N} ${W}${SYS_OS}${N} ${D}│${N} ${D}RAM:${N} ${C}${SYS_RAM}${N} ${D}│${N} ${D}IP:${N} ${C}${SYS_IP}${N}"
-    echo -e " ${M}╚${HR}╝${N}\n"
 }
 
-show_menu() {
-    echo -e " ${C}╔${HR}╗${N}"
-    box_row "$C" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'PAYMENTER CONTROL CENTER')${N}${D}$(printf '%24.24s' '[ SPARK TECH | SKA ]')${N}"
-    echo -e " ${C}╠${HR}╣${N}"
-    box_empty "$C"
-    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Install Paymenter')${N}${D}$(printf '%26.26s' 'Fresh Panel Installation')${N}"
-    box_row "$C" " ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' 'User Management')${N}${D}$(printf '%26.26s' 'Custom / Auto Admin User')${N}"
-    box_row "$C" " ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Update Paymenter')${N}${D}$(printf '%26.26s' 'Latest Release & Migrate')${N}"
-    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Domain & SSL Manager')${N}${D}$(printf '%26.26s' 'Change Domain / Certbot')${N}"
-    box_row "$C" " ${V}${BOLD}[5]${N}  ${V}▸${N} ${W}$(printf '%-34.34s' 'Theme Manager (Obsidian)')${N}${D}$(printf '%26.26s' 'Install / Uninstall Theme')${N}"
-    box_row "$C" " ${R}${BOLD}[6]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Uninstall Paymenter')${N}${D}$(printf '%26.26s' 'Remove Files, DB & Nginx')${N}"
-    box_empty "$C"
-    echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
-    box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Exit Paymenter Manager')${N}${D}$(printf '%26.26s' 'Close Session')${N}"
-    echo -e " ${C}╚${HR}╝${N}\n"
-}
-
-show_sub_header() {
-    local title
-    title=$(ascii_clean "$1")
-    local border_col="${2:-$C}"
-    clear
-    echo ""
-    echo -e " ${border_col}╔${HR}╗${N}"
-    box_row "$border_col" "${M}✦${N} ${C}${BOLD}PAYMENTER${N}  ${D}»${N}  ${W}${BOLD}${title:0:53}${N}"
-    echo -e " ${border_col}╚${HR}╝${N}\n"
-}
-
-# ==========================================================
-# OPTION [1]: INSTALL PAYMENTER
-# ==========================================================
-install_paymenter() {
-    show_sub_header "INSTALL PAYMENTER PANEL" "$G"
-
-    if ! command -v curl >/dev/null 2>&1; then
-        DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq curl
-    fi
-
-    echo -e " ${C}▸${N} ${W}Launching Paymenter installation script...${N}\n"
-    local tmp_inst="/tmp/.spark_paymenter_inst_$$.sh"
-    if ! curl -fsSL "$INSTALL_URL" -o "$tmp_inst"; then
-        echo -e " ${R}✕ Failed to download Paymenter installer script.${N}"
-        rm -f "$tmp_inst"
-        return 1
-    fi
-    sed -i 's/\r$//' "$tmp_inst"
-    bash "$tmp_inst"
-    local rc=$?
-    rm -f "$tmp_inst"
-
-    if [[ $rc -eq 0 ]]; then
-        echo -e "\n ${G}${BOLD}✓ INSTALLATION SEQUENCE COMPLETE${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
+update_env_file() {
+    local key="$1"
+    local val="$2"
+    local file="${3:-${PAYMENTER_DIR}/.env}"
+    [[ ! -f "$file" ]] && touch "$file"
+    local esc_val
+    esc_val=$(printf '%s' "$val" | sed -e 's/[\\&|]/\\&/g')
+    if grep -qE "^${key}=" "$file" 2>/dev/null; then
+        sed -i "s|^${key}=.*|${key}=${esc_val}|" "$file"
     else
-        echo -e "\n ${R}✕ Installer exited with status ${rc}.${N}"
+        printf '%s=%s\n' "$key" "$val" >> "$file"
     fi
 }
 
-# ==========================================================
-# OPTION [2]: USER MANAGEMENT (CUSTOM & AUTO ADMIN)
-# ==========================================================
-create_user() {
-    show_sub_header "PAYMENTER USER MANAGEMENT" "$C"
-
-    if [[ ! -d "$PAYMENTER_DIR" ]]; then
-        echo -e " ${R}✕ Panel directory not found (${PAYMENTER_DIR}). Install Paymenter first!${N}"
-        return 1
+ensure_composer_installed() {
+    export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
+    if command -v composer >/dev/null 2>&1; then
+        return 0
     fi
-
-    echo -e " ${C}╔${HR}╗${N}"
-    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Custom User Create')${N}${D}$(printf '%26.26s' 'php artisan app:user:create')${N}"
-    box_row "$C" " ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Auto Create Admin User')${N}${D}$(printf '%26.26s' 'Instant Random Credentials')${N}"
-    box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Back to Main Menu')${N}${D}$(printf '%26.26s' 'Cancel')${N}"
-    echo -e " ${C}╚${HR}╝${N}\n"
-
-    echo -ne " ${C}▸ ${W}Choose option ${D}(0-2)${W}: ${G}"
-    read -r u_choice
-    printf "${N}\n"
-
-    cd "$PAYMENTER_DIR" || return 1
-
-    case "$u_choice" in
-        1)
-            echo -e " ${C}▸${N} ${W}Launching interactive user creation...${N}\n"
-            php artisan app:user:create
-            ;;
-        2)
-            local rand_hex pass_str email_str first_str last_str
-            rand_hex=$(openssl rand -hex 3)
-            pass_str=$(openssl rand -base64 16 | tr -dc 'A-Za-z0-9' | head -c 14)
-            email_str="admin_${rand_hex}@sparktech.local"
-            first_str="Admin"
-            last_str="SKA${rand_hex:0:3}"
-
-            if php artisan tinker --execute="\App\Models\User::create(['first_name'=>'${first_str}','last_name'=>'${last_str}','email'=>'${email_str}','password'=>bcrypt('${pass_str}'),'role_id'=>1,'is_admin'=>1]);" >/dev/null 2>&1; then
-                cat <<EOF > "$ADMIN_FILE"
-========================================
- PAYMENTER AUTO ADMIN CREDENTIALS
- Date: $(date)
-========================================
-Email    : ${email_str}
-Password : ${pass_str}
-Name     : ${first_str} ${last_str}
-========================================
-EOF
-                chmod 600 "$ADMIN_FILE"
-                echo -e " ${G}╔${HR}╗${N}"
-                box_row "$G" "${G}${BOLD}✓ AUTO ADMIN USER CREATED${N}                        ${M}${BOLD}SPARK TECH | SKA${N}"
-                echo -e " ${G}╠${HR}╣${N}"
-                box_empty "$G"
-                box_row "$G" "${C}▸${N} ${D}Email    :${N} ${W}${BOLD}${email_str}${N}"
-                box_row "$G" "${C}▸${N} ${D}Password :${N} ${Y}${BOLD}${pass_str}${N}"
-                box_row "$G" "${C}▸${N} ${D}Saved To :${N} ${C}${ADMIN_FILE}${N}"
-                box_empty "$G"
-                echo -e " ${G}╚${HR}╝${N}"
-            else
-                echo -e " ${R}✕ Auto user creation failed! Try Option [1] Custom User Create instead.${N}"
-                return 1
-            fi
-            ;;
-        0|"")
-            return 0
-            ;;
-        *)
-            echo -e " ${R}✕ Invalid option.${N}"
-            ;;
-    esac
+    if [[ -x /usr/local/bin/composer ]]; then
+        return 0
+    fi
+    curl -fsSL https://getcomposer.org/installer | php -- --install-dir=/usr/local/bin --filename=composer || return 1
+    chmod +x /usr/local/bin/composer
+    command -v composer >/dev/null 2>&1 || [[ -x /usr/local/bin/composer ]]
 }
 
-# ==========================================================
-# OPTION [3]: UPDATE PAYMENTER (FIXED /var/www/paymenter)
-# ==========================================================
-update_paymenter() {
-    show_sub_header "UPDATE PAYMENTER PANEL" "$Y"
-
-    if [[ ! -d "$PAYMENTER_DIR" ]]; then
-        echo -e " ${R}✕ Paymenter not found in ${PAYMENTER_DIR}!${N}"
-        return 1
+get_composer_bin() {
+    if [[ -x /usr/local/bin/composer ]]; then
+        echo "/usr/local/bin/composer"
+    else
+        command -v composer 2>/dev/null || echo "composer"
     fi
-
-    run_step 1 4 "Enabling maintenance & downloading latest" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        php artisan down || true
-        curl -fsSL https://github.com/paymenter/paymenter/releases/latest/download/paymenter.tar.gz | tar -xz -C '${PAYMENTER_DIR}' &&
-        chmod -R 755 '${PAYMENTER_DIR}/storage' '${PAYMENTER_DIR}/bootstrap/cache'
-    " || { (cd "$PAYMENTER_DIR" && php artisan up >/dev/null 2>&1 || true); return 1; }
-
-    run_step 2 4 "Installing Composer dependencies" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        COMPOSER_ALLOW_SUPERUSER=1 composer install --no-dev --optimize-autoloader --no-interaction
-    " || { (cd "$PAYMENTER_DIR" && php artisan up >/dev/null 2>&1 || true); return 1; }
-
-    run_step 3 4 "Running migrations & clearing caches" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        php artisan migrate --force --seed &&
-        php artisan view:clear &&
-        php artisan config:clear &&
-        php artisan cache:clear &&
-        chown -R www-data:www-data '${PAYMENTER_DIR}'
-    " || { (cd "$PAYMENTER_DIR" && php artisan up >/dev/null 2>&1 || true); return 1; }
-
-    run_step 4 4 "Restarting workers & bringing panel UP" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        php artisan queue:restart || true
-        systemctl restart paymenter.service 2>/dev/null || true
-        php artisan up
-    " || return 1
-
-    echo -e "\n ${D}${LINE}${N}"
-    echo -e " ${G}${BOLD}✓ PAYMENTER UPDATED SUCCESSFULLY${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
 }
 
-# ==========================================================
-# OPTION [4]: BUILT-IN DOMAIN & SSL MANAGER FOR PAYMENTER
-# ==========================================================
+db_cli() {
+    command -v mariadb >/dev/null 2>&1 && echo "mariadb" || echo "mysql"
+}
+
 detect_php_fpm_sock() {
     local sock
-    for sock in /run/php/php8.3-fpm.sock /run/php/php8.2-fpm.sock /run/php/php8.1-fpm.sock /run/php/php8.4-fpm.sock; do
+    for sock in /run/php/php8.3-fpm.sock /run/php/php8.2-fpm.sock /run/php/php8.4-fpm.sock /run/php/php8.1-fpm.sock; do
         [[ -S "$sock" ]] && { echo "$sock"; return 0; }
     done
-    sock=$(ls /run/php/php*-fpm.sock 2>/dev/null | head -n 1)
-    echo "${sock:-/run/php/php8.2-fpm.sock}"
+    sock=$(ls /run/php/php*-fpm.sock 2>/dev/null | sort -V | tail -n 1)
+    echo "${sock:-/run/php/php${PHP_VERSION}-fpm.sock}"
+}
+
+restart_web_php_services() {
+    local svc
+    for svc in /lib/systemd/system/php*-fpm.service /usr/lib/systemd/system/php*-fpm.service; do
+        [[ -f "$svc" ]] && systemctl restart "$(basename "$svc")" 2>/dev/null || true
+    done
+    nginx -t >/dev/null 2>&1 && systemctl restart nginx 2>/dev/null || true
+    systemctl restart paymenter.service 2>/dev/null || true
+}
+
+tune_php_upload_limits() {
+    local ini
+    for ini in /etc/php/*/fpm/php.ini /etc/php/*/cli/php.ini; do
+        [[ -f "$ini" ]] || continue
+        sed -i -E \
+            -e 's/^\s*;?\s*upload_max_filesize\s*=.*/upload_max_filesize = 100M/' \
+            -e 's/^\s*;?\s*post_max_size\s*=.*/post_max_size = 100M/' \
+            -e 's/^\s*;?\s*memory_limit\s*=.*/memory_limit = 512M/' \
+            "$ini"
+    done
+}
+
+create_paymenter_admin_php() {
+    local a_email="$1" a_pass="$2" a_first="$3" a_last="$4"
+    cd "$PAYMENTER_DIR" || return 1
+    P_EMAIL="$a_email" P_PASS="$a_pass" P_FIRST="$a_first" P_LAST="$a_last" php -r '
+require "vendor/autoload.php";
+$app = require_once "bootstrap/app.php";
+$kernel = $app->make(Illuminate\Contracts\Console\Kernel::class);
+$kernel->bootstrap();
+
+$email = getenv("P_EMAIL");
+$pass  = getenv("P_PASS");
+$first = getenv("P_FIRST") ?: "Admin";
+$last  = getenv("P_LAST") ?: "SKA";
+
+$u = App\Models\User::where("email", $email)->first();
+if (!$u) {
+    $u = new App\Models\User();
+    $u->email = $email;
+}
+$u->first_name = $first;
+$u->last_name  = $last;
+$u->password   = Illuminate\Support\Facades\Hash::make($pass);
+
+$schema = Illuminate\Support\Facades\Schema::class;
+if ($schema::hasColumn("users", "role_id")) {
+    $roleId = 1;
+    if (class_exists("App\\Models\\Role")) {
+        $adminRole = App\Models\Role::where("name", "Admin")->orWhere("id", 1)->first();
+        if ($adminRole) $roleId = $adminRole->id;
+    }
+    $u->role_id = $roleId;
+}
+if ($schema::hasColumn("users", "is_admin")) {
+    $u->is_admin = true;
+}
+if ($schema::hasColumn("users", "email_verified_at") && empty($u->email_verified_at)) {
+    $u->email_verified_at = now();
+}
+$u->save();
+echo "ADMIN_OK\n";
+'
 }
 
 write_paymenter_nginx() {
     local domain="$1"
-    local cert_full="$2"
-    local cert_key="$3"
+    local mode="${2:-ssl}"   # ssl | http
+    local cert_full="${3:-${CERT_DIR}/fullchain.pem}"
+    local cert_key="${4:-${CERT_DIR}/privkey.pem}"
     local php_sock
     php_sock=$(detect_php_fpm_sock)
 
-    local ssl_line="    listen 443 ssl http2;"
-    local http2_line=""
-    local nver major minor
-    nver=$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9]*\.[0-9]*\).*/\1/p')
-    major=${nver%%.*}
-    minor=${nver#*.}
-    if [[ -n "$major" && -n "$minor" ]] && { (( 10#$major > 1 )) || { (( 10#$major == 1 )) && (( 10#$minor >= 25 )); }; }; then
-        ssl_line="    listen 443 ssl;"
-        http2_line="    http2 on;"
-    fi
+    if [[ "$mode" == "http" ]]; then
+        cat <<EOF > "$NGINX_CONF"
+server {
+    listen 80;
+    server_name ${domain};
 
-    cat <<EOF > "$NGINX_CONF"
+    root ${PAYMENTER_DIR}/public;
+    index index.php index.html;
+
+    client_max_body_size 100m;
+    client_body_timeout 120s;
+    sendfile off;
+
+    add_header X-Content-Type-Options nosniff;
+    add_header X-Frame-Options SAMEORIGIN;
+    add_header Referrer-Policy strict-origin-when-cross-origin;
+
+    location / {
+        try_files \$uri \$uri/ /index.php?\$query_string;
+    }
+
+    location ~ \.php\$ {
+        include fastcgi_params;
+        fastcgi_pass unix:${php_sock};
+        fastcgi_index index.php;
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_param PHP_VALUE "upload_max_filesize=100M \n post_max_size=100M";
+        fastcgi_param HTTP_PROXY "";
+        fastcgi_intercept_errors off;
+        fastcgi_buffer_size 16k;
+        fastcgi_buffers 4 16k;
+        fastcgi_connect_timeout 300;
+        fastcgi_send_timeout 300;
+        fastcgi_read_timeout 300;
+    }
+
+    location ~ /\.(?!well-known).* {
+        deny all;
+    }
+}
+EOF
+    else
+        local ssl_line="    listen 443 ssl http2;"
+        local http2_line=""
+        local nver major minor
+        nver=$(nginx -v 2>&1 | sed -n 's/.*nginx\/\([0-9]*\.[0-9]*\).*/\1/p')
+        major=${nver%%.*}
+        minor=${nver#*.}
+        if [[ -n "$major" && -n "$minor" ]] && { (( 10#$major > 1 )) || { (( 10#$major == 1 )) && (( 10#$minor >= 25 )); }; }; then
+            ssl_line="    listen 443 ssl;"
+            http2_line="    http2 on;"
+        fi
+
+        cat <<EOF > "$NGINX_CONF"
 server {
     listen 80;
     server_name ${domain};
@@ -470,6 +419,7 @@ ${http2_line}
         fastcgi_pass unix:${php_sock};
         fastcgi_index index.php;
         fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_param PHP_VALUE "upload_max_filesize=100M \n post_max_size=100M";
         fastcgi_param HTTP_PROXY "";
         fastcgi_intercept_errors off;
         fastcgi_buffer_size 16k;
@@ -484,12 +434,524 @@ ${http2_line}
     }
 }
 EOF
+    fi
 
     ln -sf "$NGINX_CONF" /etc/nginx/sites-enabled/paymenter.conf
     rm -f /etc/nginx/sites-enabled/default
     nginx -t && systemctl restart nginx
 }
 
+# ==========================================================
+# NEON CYBER BANNERS & UI (EXACT 75-CHAR INNER BOX)
+# ==========================================================
+startup_animation() {
+    clear
+    printf "\e[?25l"
+    echo ""
+    echo -e " ${C}╔${HR}╗${N}"
+    box_empty "$C"
+    box_row "$C" "             ${M}${BOLD}█▀█╗ ▄▀█╗ █ █╗ █▄ ▄█╗ █▀▀╗ █▄ █╗ ▀█▀╗ █▀▀╗ █▀█╗${N}"
+    box_row "$C" "             ${V}${BOLD}█▀▀╝ █▀█║ ▀█╔╝ █ ▀ █║ █▀▀╝ █ ▀█║  █╔╝ █▀▀╝ █▀▄╝${N}"
+    box_row "$C" "             ${B}${BOLD}▀╝   ▀ ▀╝  ▀╝  ▀   ▀╝ ▀▀▀╝ ▀  ▀╝  ▀╝  ▀▀▀╝ ▀ ▀╝${N}"
+    box_empty "$C"
+    echo -e " ${C}╠${HR}╣${N}"
+    box_row "$C" "     ${M}✦${N}  ${W}${BOLD}PAYMENTER MANAGER${N}  ${C}|${N}  ${W}BILLING SUITE${N}  ${C}|${N}  ${Y}${BOLD}SPARK TECH | SKA${N}  ${M}✦${N}"
+    echo -e " ${C}╚${HR}╝${N}\n"
+
+    local width=42
+    local spin=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    for ((p=0; p<=100; p+=5)); do
+        local filled=$((width * p / 100))
+        local empty=$((width - filled))
+        local fbar="" ebar=""
+        for ((i=0; i<filled; i++)); do fbar+="█"; done
+        for ((i=0; i<empty; i++)); do ebar+="░"; done
+        local sidx=$(( (p / 5) % ${#spin[@]} ))
+        printf "\r ${M}${spin[$sidx]} ${C}[${V}${fbar}${D}${ebar}${C}] ${W}%3d%% ${D}Loading Paymenter Manager...${N}" "$p"
+        sleep 0.025
+    done
+    printf "\r ${G}✓ ${C}[${G}%s${C}] ${G}100%% ${W}SPARK TECH | SKA!          ${N}\n" "$(printf '█%.0s' {1..42})"
+    sleep 0.3
+    printf "\e[?25h"
+}
+
+show_header() {
+    clear
+    get_sys_info
+    local p_stat
+    if [[ -d "$PAYMENTER_DIR" && -f "${PAYMENTER_DIR}/.env" ]]; then
+        p_stat="${G}● INSTALLED${N}"
+    else
+        p_stat="${R}○ NOT INSTALLED${N}"
+    fi
+
+    echo ""
+    echo -e " ${M}╔${HR}╗${N}"
+    box_empty "$M"
+    box_row "$M" "             ${C}${BOLD}█▀█╗ ▄▀█╗ █ █╗ █▄ ▄█╗ █▀▀╗ █▄ █╗ ▀█▀╗ █▀▀╗ █▀█╗${N}"
+    box_row "$M" "             ${V}${BOLD}█▀▀╝ █▀█║ ▀█╔╝ █ ▀ █║ █▀▀╝ █ ▀█║  █╔╝ █▀▀╝ █▀▄╝${N}"
+    box_row "$M" "             ${B}${BOLD}▀╝   ▀ ▀╝  ▀╝  ▀   ▀╝ ▀▀▀╝ ▀  ▀╝  ▀╝  ▀▀▀╝ ▀ ▀╝${N}"
+    box_empty "$M"
+    echo -e " ${M}╠${HR}╣${N}"
+    box_row "$M" "${p_stat} ${D}│${N} ${D}OS:${N} ${W}${SYS_OS}${N} ${D}│${N} ${D}RAM:${N} ${C}${SYS_RAM}${N} ${D}│${N} ${D}IP:${N} ${C}${SYS_IP}${N}"
+    echo -e " ${M}╚${HR}╝${N}\n"
+}
+
+show_menu() {
+    echo -e " ${C}╔${HR}╗${N}"
+    box_row "$C" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'PAYMENTER CONTROL CENTER')${N}${D}$(printf '%24.24s' '[ SPARK TECH | SKA ]')${N}"
+    echo -e " ${C}╠${HR}╣${N}"
+    box_empty "$C"
+    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Install Paymenter (Official)')${N}${D}$(printf '%26.26s' 'Native Stack + SSL + Admin')${N}"
+    box_row "$C" " ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' 'User Management')${N}${D}$(printf '%26.26s' 'Custom / Auto Admin User')${N}"
+    box_row "$C" " ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Update Paymenter')${N}${D}$(printf '%26.26s' 'Auto Composer + Safe Upd')${N}"
+    box_row "$C" " ${B}${BOLD}[4]${N}  ${B}▸${N} ${W}$(printf '%-34.34s' 'Domain & SSL Manager')${N}${D}$(printf '%26.26s' 'Change Domain / Certbot')${N}"
+    box_row "$C" " ${V}${BOLD}[5]${N}  ${V}▸${N} ${W}$(printf '%-34.34s' 'Theme Manager (Obsidian)')${N}${D}$(printf '%26.26s' 'Install / Uninstall Theme')${N}"
+    box_row "$C" " ${R}${BOLD}[6]${N}  ${R}▸${N} ${W}$(printf '%-34.34s' 'Uninstall Paymenter')${N}${D}$(printf '%26.26s' 'Remove Files, DB & Nginx')${N}"
+    box_empty "$C"
+    echo -e " ${C}║  ${D}${THIN}${C}  ║${N}"
+    box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Exit Paymenter Manager')${N}${D}$(printf '%26.26s' 'Close Session')${N}"
+    echo -e " ${C}╚${HR}╝${N}\n"
+}
+
+show_sub_header() {
+    local title
+    title=$(ascii_clean "$1")
+    local border_col="${2:-$C}"
+    clear
+    echo ""
+    echo -e " ${border_col}╔${HR}╗${N}"
+    box_row "$border_col" "${M}✦${N} ${C}${BOLD}PAYMENTER${N}  ${D}»${N}  ${W}${BOLD}${title:0:53}${N}"
+    echo -e " ${border_col}╚${HR}╝${N}\n"
+}
+
+# ==========================================================
+# OPTION [1]: OFFICIAL PAYMENTER INSTALLER (NATIVE STACK)
+# ==========================================================
+install_paymenter_pkgs() {
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update -qq || return 1
+    apt-get install -y -qq curl wget apt-transport-https ca-certificates gnupg unzip git tar sudo lsb-release cron openssl || return 1
+
+    local os_fam
+    os_fam=$(lsb_release -is 2>/dev/null | tr '[:upper:]' '[:lower:]' || echo "$SYS_OS_ID")
+    mkdir -p --mode=0755 /usr/share/keyrings
+
+    if [[ "$os_fam" == *"ubuntu"* ]]; then
+        apt-get install -y -qq software-properties-common || true
+        LC_ALL=C.UTF-8 add-apt-repository -y ppa:ondrej/php >/dev/null 2>&1 || true
+    elif [[ "$os_fam" == *"debian"* ]]; then
+        local code="${SYS_CODENAME:-$(lsb_release -cs 2>/dev/null || echo 'bookworm')}"
+        if curl -fsSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb 2>/dev/null && \
+           dpkg -i /tmp/debsuryorg-archive-keyring.deb >/dev/null 2>&1 && \
+           [[ -f /usr/share/keyrings/debsuryorg-archive-keyring.gpg ]]; then
+            rm -f /tmp/debsuryorg-archive-keyring.deb
+            echo "deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ ${code} main" > /etc/apt/sources.list.d/sury-php.list
+        else
+            rm -f /tmp/debsuryorg-archive-keyring.deb
+            curl -fsSL https://packages.sury.org/php/apt.gpg | gpg --dearmor --yes -o /usr/share/keyrings/sury-php.gpg 2>/dev/null || true
+            echo "deb [signed-by=/usr/share/keyrings/sury-php.gpg] https://packages.sury.org/php/ ${code} main" > /etc/apt/sources.list.d/sury-php.list
+        fi
+    fi
+
+    apt-get update -qq || return 1
+    if ! apt-cache show "php${PHP_VERSION}-fpm" >/dev/null 2>&1 && apt-cache show php8.2-fpm >/dev/null 2>&1; then
+        PHP_VERSION="8.2"
+    fi
+
+    apt-get install -y -qq \
+        "php${PHP_VERSION}" "php${PHP_VERSION}-cli" "php${PHP_VERSION}-fpm" "php${PHP_VERSION}-common" \
+        "php${PHP_VERSION}-mysql" "php${PHP_VERSION}-mbstring" "php${PHP_VERSION}-bcmath" \
+        "php${PHP_VERSION}-xml" "php${PHP_VERSION}-zip" "php${PHP_VERSION}-curl" \
+        "php${PHP_VERSION}-gd" "php${PHP_VERSION}-intl" \
+        mariadb-server nginx redis-server certbot python3-certbot-nginx || return 1
+
+    update-alternatives --set php "/usr/bin/php${PHP_VERSION}" >/dev/null 2>&1 || true
+    tune_php_upload_limits
+
+    systemctl enable --now mariadb 2>/dev/null || systemctl enable --now mysql 2>/dev/null || true
+    systemctl enable --now redis-server 2>/dev/null || systemctl enable --now redis 2>/dev/null || true
+    systemctl enable --now "php${PHP_VERSION}-fpm" nginx cron 2>/dev/null || true
+
+    ensure_composer_installed || return 1
+}
+
+install_paymenter() {
+    show_sub_header "INSTALL PAYMENTER (OFFICIAL STACK)" "$G"
+    get_sys_info
+
+    local domain email first_name last_name admin_pass db_name db_user db_pass ssl_mode proto="https" ssl_label="Self-Signed HTTPS"
+
+    echo -ne " ${C}▸ ${W}Billing Domain / IP ${D}[Default: ${SYS_IP}]${W}: ${C}"
+    read -r domain; printf "${N}"
+    domain=$(ascii_clean "${domain:-$SYS_IP}" | sed -E 's|^https?://||; s|/.*||')
+    [[ -z "$domain" ]] && domain="$SYS_IP"
+
+    echo -ne " ${C}▸ ${W}Admin Email ${D}[Default: admin@${domain}]${W}: ${C}"
+    read -r email; printf "${N}"
+    email=$(ascii_clean "${email:-admin@${domain}}")
+
+    echo -ne " ${C}▸ ${W}Admin First Name ${D}[Default: Admin]${W}: ${C}"
+    read -r first_name; printf "${N}"
+    first_name=$(ascii_clean "${first_name:-Admin}")
+
+    echo -ne " ${C}▸ ${W}Admin Last Name ${D}[Default: SKA]${W}: ${C}"
+    read -r last_name; printf "${N}"
+    last_name=$(ascii_clean "${last_name:-SKA}")
+
+    local def_admin_pw
+    def_admin_pw="Adm@$(generate_random_password 10)"
+    while true; do
+        echo -ne " ${C}▸ ${W}Admin Password (min 8 chars) ${D}[Default: ${def_admin_pw}]${W}: ${C}"
+        read -r admin_pass; printf "${N}"
+        admin_pass="${admin_pass:-$def_admin_pw}"
+        (( ${#admin_pass} >= 8 )) && break
+        echo -e " ${R}✕ Password must be at least 8 characters!${N}"
+    done
+
+    echo -ne " ${C}▸ ${W}Database Name ${D}[Default: paymenter]${W}: ${C}"
+    read -r db_name; printf "${N}"
+    db_name=$(ascii_clean "${db_name:-paymenter}" | tr -cd 'A-Za-z0-9_')
+    [[ -z "$db_name" ]] && db_name="paymenter"
+
+    echo -ne " ${C}▸ ${W}Database User ${D}[Default: paymenter]${W}: ${C}"
+    read -r db_user; printf "${N}"
+    db_user=$(ascii_clean "${db_user:-paymenter}" | tr -cd 'A-Za-z0-9_')
+    [[ -z "$db_user" ]] && db_user="paymenter"
+
+    local def_db_pw
+    def_db_pw=$(generate_random_password 16)
+    echo -ne " ${C}▸ ${W}Database Password ${D}[Default: ${def_db_pw}]${W}: ${C}"
+    read -r db_pass; printf "${N}"
+    db_pass="${db_pass:-$def_db_pw}"
+
+    echo ""
+    echo -e " ${C}╔${HR}╗${N}"
+    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Self-Signed HTTPS (Default)')${N}${D}$(printf '%26.26s' 'Best for Cloudflare/Tunnel')${N}"
+    box_row "$C" " ${C}${BOLD}[2]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' "Let's Encrypt SSL (Certbot)")${N}${D}$(printf '%26.26s' 'Needs Domain DNS A-Record')${N}"
+    box_row "$C" " ${Y}${BOLD}[3]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'HTTP Only (Port 80)')${N}${D}$(printf '%26.26s' 'No SSL / Local Proxy')${N}"
+    echo -e " ${C}╚${HR}╝${N}\n"
+
+    echo -ne " ${C}▸ ${W}Select SSL Mode ${D}[Default: 1]${W}: ${G}"
+    read -r ssl_mode; printf "${N}"
+    case "${ssl_mode:-1}" in
+        2) proto="https"; ssl_label="Let's Encrypt SSL" ;;
+        3) proto="http";  ssl_label="HTTP Only (Port 80)" ;;
+        *) ssl_mode="1"; proto="https"; ssl_label="Self-Signed HTTPS" ;;
+    esac
+
+    echo ""
+    echo -e " ${Y}╔${HR}╗${N}"
+    box_row "$Y" "${M}◈${N}  ${W}${BOLD}$(printf '%-42.42s' 'REVIEW PAYMENTER INSTALLATION')${N}${D}$(printf '%24.24s' '[ SPARK TECH | SKA ]')${N}"
+    echo -e " ${Y}╠${HR}╣${N}"
+    box_row "$Y" "${C}▸${N} ${D}Panel URL :${N} ${W}${proto}://${domain}${N}"
+    box_row "$Y" "${C}▸${N} ${D}Admin     :${N} ${G}${email}${N} ${D}(${first_name} ${last_name})${N}"
+    box_row "$Y" "${C}▸${N} ${D}Database  :${N} ${W}${db_name} / ${db_user}${N}"
+    box_row "$Y" "${C}▸${N} ${D}SSL Mode  :${N} ${C}${ssl_label}${N} ${D}│ Upload Limit: 100M${N}"
+    echo -e " ${Y}╚${HR}╝${N}\n"
+
+    echo -ne " ${G}▸ ${W}Start Official Paymenter installation? ${D}(Y/n)${W}: ${G}"
+    read -r go_inst; printf "${N}\n"
+    [[ "$go_inst" =~ ^[Nn]$ ]] && { echo -e " ${D}○ Installation cancelled.${N}"; return 0; }
+
+    print_section "01" "PHP ${PHP_VERSION}, MARIADB, REDIS, NGINX & COMPOSER"
+    run_step 1 6 "Installing stack + Composer + 100M limit" install_paymenter_pkgs || return 1
+
+    print_section "02" "DOWNLOADING OFFICIAL PAYMENTER RELEASE"
+    _dl_paymenter() {
+        mkdir -p "$PAYMENTER_DIR"
+        cd "$PAYMENTER_DIR" || return 1
+        curl -fsSL -o paymenter.tar.gz "$PAYMENTER_RELEASE_URL" || return 1
+        tar -xzf paymenter.tar.gz || return 1
+        rm -f paymenter.tar.gz
+        chmod -R 775 storage bootstrap/cache 2>/dev/null || true
+    }
+    run_step 2 6 "Downloading & extracting Paymenter" _dl_paymenter || return 1
+
+    print_section "03" "DATABASE & .ENV CONFIGURATION"
+    _setup_paymenter_db() {
+        local dcmd esc_pass
+        dcmd=$(db_cli)
+        esc_pass="${db_pass//\'/\'\'}"
+        "$dcmd" -e "CREATE DATABASE IF NOT EXISTS \`${db_name}\`;" || return 1
+        "$dcmd" -e "CREATE USER IF NOT EXISTS '${db_user}'@'127.0.0.1' IDENTIFIED BY '${esc_pass}';" || return 1
+        "$dcmd" -e "ALTER USER '${db_user}'@'127.0.0.1' IDENTIFIED BY '${esc_pass}';" 2>/dev/null || true
+        "$dcmd" -e "CREATE USER IF NOT EXISTS '${db_user}'@'localhost' IDENTIFIED BY '${esc_pass}';" 2>/dev/null || true
+        "$dcmd" -e "ALTER USER '${db_user}'@'localhost' IDENTIFIED BY '${esc_pass}';" 2>/dev/null || true
+        "$dcmd" -e "GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'127.0.0.1' WITH GRANT OPTION;" || return 1
+        "$dcmd" -e "GRANT ALL PRIVILEGES ON \`${db_name}\`.* TO '${db_user}'@'localhost' WITH GRANT OPTION;" 2>/dev/null || true
+        "$dcmd" -e "FLUSH PRIVILEGES;" || return 1
+    }
+    run_step 3 6 "Creating MariaDB database & user" _setup_paymenter_db || return 1
+
+    _configure_paymenter_app() {
+        cd "$PAYMENTER_DIR" || return 1
+        [[ ! -f .env && -f .env.example ]] && cp .env.example .env
+        update_env_file "APP_NAME" "\"Paymenter\"" "${PAYMENTER_DIR}/.env"
+        update_env_file "APP_ENV" "production" "${PAYMENTER_DIR}/.env"
+        update_env_file "APP_DEBUG" "false" "${PAYMENTER_DIR}/.env"
+        update_env_file "APP_URL" "${proto}://${domain}" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_CONNECTION" "mysql" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_HOST" "127.0.0.1" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_PORT" "3306" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_DATABASE" "${db_name}" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_USERNAME" "${db_user}" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_PASSWORD" "\"${db_pass}\"" "${PAYMENTER_DIR}/.env"
+
+        ensure_composer_installed || return 1
+        local cbin
+        cbin=$(get_composer_bin)
+        if [[ ! -f vendor/autoload.php ]]; then
+            COMPOSER_ALLOW_SUPERUSER=1 "$cbin" install --no-dev --optimize-autoloader --no-interaction || return 1
+        fi
+
+        rm -f bootstrap/cache/*.php
+        php artisan key:generate --force --no-interaction || true
+        if ! grep -qE '^APP_KEY=base64:.{20,}' .env 2>/dev/null; then
+            update_env_file "APP_KEY" "base64:$(openssl rand -base64 32 | tr -d '\r\n')" "${PAYMENTER_DIR}/.env"
+        fi
+
+        php artisan storage:link --no-interaction >/dev/null 2>&1 || true
+        php artisan migrate --force --seed --no-interaction || return 1
+        create_paymenter_admin_php "$email" "$admin_pass" "$first_name" "$last_name" | grep -q "ADMIN_OK" || return 1
+        php artisan optimize:clear >/dev/null 2>&1 || true
+        php artisan config:cache >/dev/null 2>&1 || true
+        chown -R www-data:www-data "$PAYMENTER_DIR"
+        chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache"
+    }
+    run_step 4 6 "Running migrations, APP_KEY & admin user" _configure_paymenter_app || return 1
+
+    print_section "04" "QUEUE WORKER, CRONTAB, NGINX & SSL"
+    _setup_paymenter_worker() {
+        local cron_line="* * * * * /usr/bin/php ${PAYMENTER_DIR}/artisan schedule:run >> /dev/null 2>&1"
+        (crontab -l 2>/dev/null | grep -v 'paymenter/artisan schedule:run' || true; echo "$cron_line") | crontab -
+        cat <<EOF > /etc/systemd/system/paymenter.service
+[Unit]
+Description=Paymenter Queue Worker
+After=network.target mariadb.service redis-server.service
+
+[Service]
+User=www-data
+Group=www-data
+Restart=always
+ExecStart=/usr/bin/php ${PAYMENTER_DIR}/artisan queue:work --sleep=3 --tries=3
+StartLimitInterval=180
+StartLimitBurst=30
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        systemctl daemon-reload
+        systemctl enable --now paymenter.service
+        systemctl restart paymenter.service
+    }
+    run_step 5 6 "Setting up paymenter.service & cronjob" _setup_paymenter_worker || return 1
+
+    local cert_full="${CERT_DIR}/fullchain.pem"
+    local cert_key="${CERT_DIR}/privkey.pem"
+
+    _setup_paymenter_web() {
+        if [[ "$ssl_mode" == "3" ]]; then
+            write_paymenter_nginx "$domain" "http" || return 1
+        elif [[ "$ssl_mode" == "2" ]]; then
+            systemctl stop nginx 2>/dev/null || true
+            if certbot certonly --standalone --non-interactive --agree-tos --email "$email" -d "$domain" && \
+               [[ -f "/etc/letsencrypt/live/${domain}/fullchain.pem" ]]; then
+                cert_full="/etc/letsencrypt/live/${domain}/fullchain.pem"
+                cert_key="/etc/letsencrypt/live/${domain}/privkey.pem"
+                write_paymenter_nginx "$domain" "ssl" "$cert_full" "$cert_key" || return 1
+            else
+                mkdir -p "$CERT_DIR"
+                openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 \
+                    -subj "/C=NA/ST=NA/L=NA/O=SPARKTECH/CN=${domain}" \
+                    -keyout "$cert_key" -out "$cert_full" || return 1
+                write_paymenter_nginx "$domain" "ssl" "$cert_full" "$cert_key" || return 1
+            fi
+        else
+            mkdir -p "$CERT_DIR"
+            openssl req -new -newkey rsa:4096 -days 3650 -nodes -x509 \
+                -subj "/C=NA/ST=NA/L=NA/O=SPARKTECH/CN=${domain}" \
+                -keyout "$cert_key" -out "$cert_full" || return 1
+            write_paymenter_nginx "$domain" "ssl" "$cert_full" "$cert_key" || return 1
+        fi
+        restart_web_php_services
+    }
+    run_step 6 6 "Configuring Nginx (100M limit) & SSL" _setup_paymenter_web || return 1
+
+    cat <<EOF > "$ADMIN_FILE"
+========================================
+ PAYMENTER OFFICIAL INSTALLATION DETAILS
+ Date: $(date)
+========================================
+Panel URL : ${proto}://${domain}
+Admin URL : ${proto}://${domain}/admin
+Email     : ${email}
+Password  : ${admin_pass}
+Name      : ${first_name} ${last_name}
+
+Database  : ${db_name}
+DB User   : ${db_user}
+DB Pass   : ${db_pass}
+========================================
+EOF
+    chmod 600 "$ADMIN_FILE"
+
+    echo ""
+    echo -e " ${G}╔${HR}╗${N}"
+    box_row "$G" "${G}${BOLD}✓ PAYMENTER INSTALLATION COMPLETE${N}                ${M}${BOLD}SPARK TECH | SKA${N}"
+    echo -e " ${G}╠${HR}╣${N}"
+    box_empty "$G"
+    box_row "$G" "${C}▸${N} ${D}Panel URL :${N} ${G}${BOLD}${proto}://${domain}${N}"
+    box_row "$G" "${C}▸${N} ${D}Admin     :${N} ${W}${email}${N}"
+    box_row "$G" "${C}▸${N} ${D}Password  :${N} ${Y}${BOLD}${admin_pass}${N}"
+    box_row "$G" "${C}▸${N} ${D}Saved To  :${N} ${C}${ADMIN_FILE}${N}"
+    box_empty "$G"
+    echo -e " ${G}╚${HR}╝${N}"
+}
+
+# ==========================================================
+# OPTION [2]: USER MANAGEMENT (CUSTOM & AUTO ADMIN)
+# ==========================================================
+create_user() {
+    show_sub_header "PAYMENTER USER MANAGEMENT" "$C"
+
+    if [[ ! -d "$PAYMENTER_DIR" ]]; then
+        echo -e " ${R}✕ Panel directory not found (${PAYMENTER_DIR}). Install Paymenter first!${N}"
+        return 1
+    fi
+
+    echo -e " ${C}╔${HR}╗${N}"
+    box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' 'Custom User Create')${N}${D}$(printf '%26.26s' 'php artisan app:user:create')${N}"
+    box_row "$C" " ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Auto Create Admin User')${N}${D}$(printf '%26.26s' 'Instant Random Credentials')${N}"
+    box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Back to Main Menu')${N}${D}$(printf '%26.26s' 'Cancel')${N}"
+    echo -e " ${C}╚${HR}╝${N}\n"
+
+    echo -ne " ${C}▸ ${W}Choose option ${D}(0-2)${W}: ${G}"
+    read -r u_choice
+    printf "${N}\n"
+
+    cd "$PAYMENTER_DIR" || return 1
+
+    case "$u_choice" in
+        1)
+            echo -e " ${C}▸${N} ${W}Launching interactive user creation...${N}\n"
+            php artisan app:user:create
+            ;;
+        2)
+            local rand_hex pass_str email_str first_str last_str
+            rand_hex=$(openssl rand -hex 3)
+            pass_str="Adm@$(generate_random_password 10)"
+            email_str="admin_${rand_hex}@sparktech.local"
+            first_str="Admin"
+            last_str="SKA${rand_hex:0:3}"
+
+            if create_paymenter_admin_php "$email_str" "$pass_str" "$first_str" "$last_str" 2>/dev/null | grep -q "ADMIN_OK"; then
+                cat <<EOF > "$ADMIN_FILE"
+========================================
+ PAYMENTER AUTO ADMIN CREDENTIALS
+ Date: $(date)
+========================================
+Email    : ${email_str}
+Password : ${pass_str}
+Name     : ${first_str} ${last_str}
+========================================
+EOF
+                chmod 600 "$ADMIN_FILE"
+                echo -e " ${G}╔${HR}╗${N}"
+                box_row "$G" "${G}${BOLD}✓ AUTO ADMIN USER CREATED${N}                        ${M}${BOLD}SPARK TECH | SKA${N}"
+                echo -e " ${G}╠${HR}╣${N}"
+                box_empty "$G"
+                box_row "$G" "${C}▸${N} ${D}Email    :${N} ${W}${BOLD}${email_str}${N}"
+                box_row "$G" "${C}▸${N} ${D}Password :${N} ${Y}${BOLD}${pass_str}${N}"
+                box_row "$G" "${C}▸${N} ${D}Saved To :${N} ${C}${ADMIN_FILE}${N}"
+                box_empty "$G"
+                echo -e " ${G}╚${HR}╝${N}"
+            else
+                echo -e " ${R}✕ Auto user creation failed! Try Option [1] Custom User Create instead.${N}"
+                return 1
+            fi
+            ;;
+        0|"")
+            return 0
+            ;;
+        *)
+            echo -e " ${R}✕ Invalid option.${N}"
+            ;;
+    esac
+}
+
+# ==========================================================
+# OPTION [3]: UPDATE PAYMENTER (AUTO-COMPOSER + ZERO-500 FIX)
+# ==========================================================
+update_paymenter() {
+    show_sub_header "UPDATE PAYMENTER PANEL" "$Y"
+
+    if [[ ! -d "$PAYMENTER_DIR" ]]; then
+        echo -e " ${R}✕ Paymenter not found in ${PAYMENTER_DIR}!${N}"
+        return 1
+    fi
+
+    _recover_up() {
+        (
+            cd "$PAYMENTER_DIR" || exit 0
+            php artisan up >/dev/null 2>&1 || rm -f storage/framework/down 2>/dev/null || true
+            chown -R www-data:www-data "$PAYMENTER_DIR" 2>/dev/null || true
+            chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache" 2>/dev/null || true
+        )
+    }
+
+    _upd_step1() {
+        cd "$PAYMENTER_DIR" || return 1
+        php artisan down >/dev/null 2>&1 || true
+        curl -fsSL "$PAYMENTER_RELEASE_URL" -o /tmp/paymenter_latest.tar.gz || return 1
+        tar -xzf /tmp/paymenter_latest.tar.gz -C "$PAYMENTER_DIR" || { rm -f /tmp/paymenter_latest.tar.gz; return 1; }
+        rm -f /tmp/paymenter_latest.tar.gz
+        chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache" 2>/dev/null || true
+    }
+
+    _upd_step2() {
+        cd "$PAYMENTER_DIR" || return 1
+        ensure_composer_installed || return 1
+        local cbin
+        cbin=$(get_composer_bin)
+        COMPOSER_ALLOW_SUPERUSER=1 "$cbin" install --no-dev --optimize-autoloader --no-interaction
+    }
+
+    _upd_step3() {
+        cd "$PAYMENTER_DIR" || return 1
+        rm -f bootstrap/cache/*.php
+        php artisan storage:link --no-interaction >/dev/null 2>&1 || true
+        php artisan migrate --force --seed --no-interaction || return 1
+        php artisan optimize:clear >/dev/null 2>&1 || true
+        php artisan view:clear >/dev/null 2>&1 || true
+        php artisan config:clear >/dev/null 2>&1 || true
+        php artisan cache:clear >/dev/null 2>&1 || true
+        php artisan config:cache >/dev/null 2>&1 || true
+    }
+
+    _upd_step4() {
+        cd "$PAYMENTER_DIR" || return 1
+        php artisan queue:restart >/dev/null 2>&1 || true
+        php artisan up >/dev/null 2>&1 || rm -f storage/framework/down 2>/dev/null || true
+        chown -R www-data:www-data "$PAYMENTER_DIR"
+        chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache"
+        tune_php_upload_limits
+        restart_web_php_services
+    }
+
+    run_step 1 4 "Enabling maintenance & downloading" _upd_step1 || { _recover_up; return 1; }
+    run_step 2 4 "Auto-Composer & dependencies" _upd_step2 || { _recover_up; return 1; }
+    run_step 3 4 "Running migrations & caching config" _upd_step3 || { _recover_up; return 1; }
+    run_step 4 4 "Fixing perms, workers & bringing UP" _upd_step4 || { _recover_up; return 1; }
+
+    echo -e "\n ${D}${LINE}${N}"
+    echo -e " ${G}${BOLD}✓ PAYMENTER UPDATED SUCCESSFULLY${N} ${D}│${N} ${M}${BOLD}SPARK TECH | SKA${N}"
+}
+
+# ==========================================================
+# OPTION [4]: BUILT-IN DOMAIN & SSL MANAGER FOR PAYMENTER
+# ==========================================================
 domain_ssl_manager() {
     show_sub_header "DOMAIN & SSL MANAGER" "$B"
 
@@ -511,14 +973,15 @@ domain_ssl_manager() {
     echo -e " ${C}╔${HR}╗${N}"
     box_row "$C" " ${G}${BOLD}[1]${N}  ${G}▸${N} ${W}$(printf '%-34.34s' "Let's Encrypt SSL (Certbot)")${N}${D}$(printf '%26.26s' 'Auto Free Trusted SSL')${N}"
     box_row "$C" " ${Y}${BOLD}[2]${N}  ${Y}▸${N} ${W}$(printf '%-34.34s' 'Self-Signed SSL Certificate')${N}${D}$(printf '%26.26s' 'For Cloudflare Full/Tunnel')${N}"
+    box_row "$C" " ${C}${BOLD}[3]${N}  ${C}▸${N} ${W}$(printf '%-34.34s' 'HTTP Only (No SSL)')${N}${D}$(printf '%26.26s' 'Port 80 Direct / Proxy')${N}"
     box_row "$C" " ${D}${BOLD}[0]${N}  ${D}▸${N} ${D}$(printf '%-34.34s' 'Cancel')${N}${D}$(printf '%26.26s' 'Back to Menu')${N}"
     echo -e " ${C}╚${HR}╝${N}\n"
 
-    echo -ne " ${C}▸ ${W}Select SSL Mode ${D}(0-2)${W}: ${G}"
+    echo -ne " ${C}▸ ${W}Select SSL Mode ${D}(0-3)${W}: ${G}"
     read -r ssl_mode
     printf "${N}\n"
 
-    local cert_full="" cert_key=""
+    local cert_full="" cert_key="" proto="https" ng_mode="ssl"
     case "$ssl_mode" in
         1)
             echo -ne " ${C}▸ ${W}Admin Email for Let's Encrypt ${D}[Default: admin@${new_domain}]${W}: ${C}"
@@ -547,6 +1010,10 @@ domain_ssl_manager() {
             cert_full="${CERT_DIR}/fullchain.pem"
             cert_key="${CERT_DIR}/privkey.pem"
             ;;
+        3)
+            proto="http"
+            ng_mode="http"
+            ;;
         0|"")
             return 0
             ;;
@@ -556,24 +1023,25 @@ domain_ssl_manager() {
             ;;
     esac
 
-    run_step 2 3 "Updating .env APP_URL & caches" bash -c "
-        cd '${PAYMENTER_DIR}' &&
-        if grep -q '^APP_URL=' .env 2>/dev/null; then
-            sed -i 's|^APP_URL=.*|APP_URL=https://${new_domain}|' .env
-        else
-            echo 'APP_URL=https://${new_domain}' >> .env
-        fi
-        php artisan config:clear && php artisan cache:clear && php artisan config:cache
+    _upd_domain_env() {
+        cd "$PAYMENTER_DIR" || return 1
+        update_env_file "APP_URL" "${proto}://${new_domain}" "${PAYMENTER_DIR}/.env"
+        php artisan config:clear >/dev/null 2>&1 || true
+        php artisan cache:clear >/dev/null 2>&1 || true
+        php artisan config:cache >/dev/null 2>&1 || true
+        chown -R www-data:www-data "$PAYMENTER_DIR"
+        chmod -R 775 "${PAYMENTER_DIR}/storage" "${PAYMENTER_DIR}/bootstrap/cache"
         systemctl restart paymenter.service 2>/dev/null || true
-    " || return 1
+    }
 
-    run_step 3 3 "Updating Nginx config & restarting" write_paymenter_nginx "$new_domain" "$cert_full" "$cert_key" || return 1
+    run_step 2 3 "Updating .env APP_URL & caches" _upd_domain_env || return 1
+    run_step 3 3 "Updating Nginx config & restarting" write_paymenter_nginx "$new_domain" "$ng_mode" "$cert_full" "$cert_key" || return 1
 
     echo ""
     echo -e " ${G}╔${HR}╗${N}"
     box_row "$G" "${G}${BOLD}✓ DOMAIN & SSL UPDATED${N}                           ${M}${BOLD}SPARK TECH | SKA${N}"
     echo -e " ${G}╠${HR}╣${N}"
-    box_row "$G" "${C}▸${N} ${D}Live Panel URL :${N} ${W}${BOLD}https://${new_domain}${N}"
+    box_row "$G" "${C}▸${N} ${D}Live Panel URL :${N} ${W}${BOLD}${proto}://${new_domain}${N}"
     echo -e " ${G}╚${HR}╝${N}"
 }
 
@@ -590,12 +1058,12 @@ install_theme_obsidian() {
 
     run_step 1 4 "Installing git, unzip, Node.js & npm" bash -c "
         export DEBIAN_FRONTEND=noninteractive
-        apt-get update -y &&
-        apt-get install -y git unzip curl &&
-        (command -v npm >/dev/null 2>&1 || apt-get install -y nodejs npm)
+        apt-get update -qq &&
+        apt-get install -y -qq git unzip curl &&
+        (command -v npm >/dev/null 2>&1 || apt-get install -y -qq nodejs npm)
     " || return 1
 
-    run_step 2 4 "Cloning Thame repo & extracting files" bash -c "
+    run_step 2 4 "Cloning theme repo & extracting files" bash -c "
         rm -rf '${TMP_THEME_DIR}' &&
         git clone --depth=1 '${THEME_REPO}' '${TMP_THEME_DIR}' &&
         mkdir -p '${PAYMENTER_DIR}/themes' '${PAYMENTER_DIR}/extensions/Others' &&
@@ -630,7 +1098,7 @@ install_theme_obsidian() {
         php artisan view:clear &&
         php artisan cache:clear &&
         chown -R www-data:www-data '${PAYMENTER_DIR}' &&
-        chmod -R 775 '${PAYMENTER_DIR}/storage'
+        chmod -R 775 '${PAYMENTER_DIR}/storage' '${PAYMENTER_DIR}/bootstrap/cache'
     " || return 1
 
     echo -e "\n ${D}${LINE}${N}"
@@ -666,7 +1134,8 @@ uninstall_theme_obsidian() {
         php artisan view:clear &&
         php artisan cache:clear &&
         php artisan config:clear &&
-        chown -R www-data:www-data '${PAYMENTER_DIR}'
+        chown -R www-data:www-data '${PAYMENTER_DIR}' &&
+        chmod -R 775 '${PAYMENTER_DIR}/storage' '${PAYMENTER_DIR}/bootstrap/cache'
     " || return 1
 
     echo -e "\n ${D}${LINE}${N}"
@@ -726,12 +1195,20 @@ uninstall_paymenter() {
     echo -e " ${R}${BOLD}◈ WARNING — PERMANENT REMOVAL${N}"
     echo -e " ${D}${LINE}${N}"
     echo -e " ${W}▸ Stops & deletes paymenter.service and scheduled cronjob${N}"
-    echo -e " ${W}▸ Deletes ${PAYMENTER_DIR}, Nginx config & drops 'paymenter' database${N}\n"
+    echo -e " ${W}▸ Deletes ${PAYMENTER_DIR}, Nginx config & drops Paymenter database${N}\n"
 
     echo -ne " ${R}▸ ${W}Are you sure you want to uninstall Paymenter? ${D}(y/N)${W}: ${R}"
     read -r confirm
     printf "${N}"
     [[ ! "$confirm" =~ ^[Yy]$ ]] && { echo -e "\n ${D}○ Uninstallation cancelled.${N}"; return 0; }
+
+    local db_name="paymenter" db_user="paymenter"
+    if [[ -f "${PAYMENTER_DIR}/.env" ]]; then
+        db_name=$(grep -E '^DB_DATABASE=' "${PAYMENTER_DIR}/.env" | head -n 1 | cut -d'=' -f2- | tr -d "\"' \r")
+        db_user=$(grep -E '^DB_USERNAME=' "${PAYMENTER_DIR}/.env" | head -n 1 | cut -d'=' -f2- | tr -d "\"' \r")
+        [[ -z "$db_name" ]] && db_name="paymenter"
+        [[ -z "$db_user" ]] && db_user="paymenter"
+    fi
 
     echo ""
     run_step 1 4 "Stopping service & cleaning cronjob" bash -c "
@@ -742,14 +1219,14 @@ uninstall_paymenter() {
         (crontab -l 2>/dev/null | grep -v 'paymenter/artisan schedule:run' || true) | crontab - 2>/dev/null || true
     "
 
-    run_step 2 4 "Deleting panel files & saved creds" rm -rf "$PAYMENTER_DIR" "$ADMIN_FILE"
+    run_step 2 4 "Deleting panel files & saved creds" rm -rf "$PAYMENTER_DIR" "$ADMIN_FILE" "$CERT_DIR"
 
-    run_step 3 4 "Dropping Paymenter database & user" bash -c "
+    run_step 3 4 "Dropping Paymenter database (${db_name})" bash -c "
         SQL_BIN=\$(command -v mariadb || command -v mysql || true)
         if [[ -n \"\$SQL_BIN\" ]]; then
-            \"\$SQL_BIN\" -u root -e \"DROP DATABASE IF EXISTS paymenter;\" 2>/dev/null || true
-            \"\$SQL_BIN\" -u root -e \"DROP USER IF EXISTS 'paymenter'@'127.0.0.1';\" 2>/dev/null || true
-            \"\$SQL_BIN\" -u root -e \"DROP USER IF EXISTS 'paymenter'@'localhost';\" 2>/dev/null || true
+            \"\$SQL_BIN\" -u root -e \"DROP DATABASE IF EXISTS \\\`${db_name}\\\`;\" 2>/dev/null || true
+            \"\$SQL_BIN\" -u root -e \"DROP USER IF EXISTS '${db_user}'@'127.0.0.1';\" 2>/dev/null || true
+            \"\$SQL_BIN\" -u root -e \"DROP USER IF EXISTS '${db_user}'@'localhost';\" 2>/dev/null || true
             \"\$SQL_BIN\" -u root -e \"FLUSH PRIVILEGES;\" 2>/dev/null || true
         fi
     "
@@ -796,7 +1273,7 @@ while true; do
 
     case "$choice" in
         1)
-            transition_anim "Launching Paymenter Installer"
+            transition_anim "Launching Official Paymenter Installer"
             install_paymenter
             echo ""
             read -rp " Press Enter to return to menu..."
@@ -839,4 +1316,3 @@ while true; do
             ;;
     esac
 done
-
