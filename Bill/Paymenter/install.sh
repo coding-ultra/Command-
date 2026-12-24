@@ -528,8 +528,36 @@ show_sub_header() {
 # ==========================================================
 # OPTION [1]: OFFICIAL PAYMENTER INSTALLER (NATIVE STACK)
 # ==========================================================
+fix_broken_redis_apt() {
+    local has_redis_repo=0
+    grep -rql "packages\.redis\.io" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null && has_redis_repo=1
+    (( has_redis_repo == 0 )) && return 0
+
+    local kf
+    for kf in /usr/share/keyrings/* /etc/apt/keyrings/* /etc/apt/trusted.gpg.d/*; do
+        [[ -f "$kf" ]] || continue
+        gpg --show-keys "$kf" 2>/dev/null | grep -q "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C" && rm -f "$kf"
+    done
+
+    grep -rl "packages\.redis\.io" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f
+    [[ -f /etc/apt/sources.list ]] && sed -i '/packages\.redis\.io/d' /etc/apt/sources.list
+
+    local code="${SYS_CODENAME:-$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-}")}"
+    if [[ -n "$code" ]] && command -v curl >/dev/null 2>&1 && command -v gpg >/dev/null 2>&1; then
+        mkdir -p --mode=0755 /usr/share/keyrings
+        if curl -fsSL --max-time 10 https://packages.redis.io/keys/deb | gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg 2>/dev/null && \
+           [[ -s /usr/share/keyrings/redis-archive-keyring.gpg ]]; then
+            chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
+            echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${code} main" > /etc/apt/sources.list.d/redis.list
+        else
+            rm -f /usr/share/keyrings/redis-archive-keyring.gpg
+        fi
+    fi
+}
+
 install_paymenter_pkgs() {
     export DEBIAN_FRONTEND=noninteractive
+    fix_broken_redis_apt
     apt-get update -qq || return 1
     apt-get install -y -qq curl wget apt-transport-https ca-certificates gnupg unzip git tar sudo lsb-release cron openssl || return 1
 
@@ -989,12 +1017,14 @@ domain_ssl_manager() {
             printf "${N}"
             le_email=$(ascii_clean "${le_email:-admin@${new_domain}}")
 
-            run_step 1 3 "Installing Certbot & issuing SSL" bash -c "
+            _issue_certbot_ssl() {
                 export DEBIAN_FRONTEND=noninteractive
+                fix_broken_redis_apt
                 command -v certbot >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq certbot)
                 systemctl stop nginx 2>/dev/null || true
-                certbot certonly --standalone --non-interactive --agree-tos --email '${le_email}' -d '${new_domain}'
-            " || { systemctl start nginx 2>/dev/null || true; return 1; }
+                certbot certonly --standalone --non-interactive --agree-tos --email "$le_email" -d "$new_domain"
+            }
+            run_step 1 3 "Installing Certbot & issuing SSL" _issue_certbot_ssl || { systemctl start nginx 2>/dev/null || true; return 1; }
 
             cert_full="/etc/letsencrypt/live/${new_domain}/fullchain.pem"
             cert_key="/etc/letsencrypt/live/${new_domain}/privkey.pem"
@@ -1056,12 +1086,14 @@ install_theme_obsidian() {
         return 1
     fi
 
-    run_step 1 4 "Installing git, unzip, Node.js & npm" bash -c "
+    _theme_deps() {
         export DEBIAN_FRONTEND=noninteractive
+        fix_broken_redis_apt
         apt-get update -qq &&
         apt-get install -y -qq git unzip curl &&
         (command -v npm >/dev/null 2>&1 || apt-get install -y -qq nodejs npm)
-    " || return 1
+    }
+    run_step 1 4 "Installing git, unzip, Node.js & npm" _theme_deps || return 1
 
     run_step 2 4 "Cloning theme repo & extracting files" bash -c "
         rm -rf '${TMP_THEME_DIR}' &&
