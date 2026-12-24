@@ -528,36 +528,21 @@ show_sub_header() {
 # ==========================================================
 # OPTION [1]: OFFICIAL PAYMENTER INSTALLER (NATIVE STACK)
 # ==========================================================
-fix_broken_redis_apt() {
-    local has_redis_repo=0
-    grep -rql "packages\.redis\.io" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null && has_redis_repo=1
-    (( has_redis_repo == 0 )) && return 0
-
-    local kf
-    for kf in /usr/share/keyrings/* /etc/apt/keyrings/* /etc/apt/trusted.gpg.d/*; do
-        [[ -f "$kf" ]] || continue
-        gpg --show-keys "$kf" 2>/dev/null | grep -q "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C" && rm -f "$kf"
-    done
-
-    grep -rl "packages\.redis\.io" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f
-    [[ -f /etc/apt/sources.list ]] && sed -i '/packages\.redis\.io/d' /etc/apt/sources.list
-
-    local code="${SYS_CODENAME:-$(. /etc/os-release 2>/dev/null && echo "${VERSION_CODENAME:-}")}"
-    if [[ -n "$code" ]] && command -v curl >/dev/null 2>&1 && command -v gpg >/dev/null 2>&1; then
-        mkdir -p --mode=0755 /usr/share/keyrings
-        if curl -fsSL --max-time 10 https://packages.redis.io/keys/deb | gpg --dearmor --yes -o /usr/share/keyrings/redis-archive-keyring.gpg 2>/dev/null && \
-           [[ -s /usr/share/keyrings/redis-archive-keyring.gpg ]]; then
-            chmod 644 /usr/share/keyrings/redis-archive-keyring.gpg
-            echo "deb [signed-by=/usr/share/keyrings/redis-archive-keyring.gpg] https://packages.redis.io/deb ${code} main" > /etc/apt/sources.list.d/redis.list
-        else
-            rm -f /usr/share/keyrings/redis-archive-keyring.gpg
-        fi
+fix_broken_redis_repo() {
+    # Fix revoked packages.redis.io GPG key (NO_PUBKEY 1DAFBC586C45B649) if present on VPS
+    if grep -rqs "packages.redis.io" /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null; then
+        local f
+        for f in /usr/share/keyrings/* /etc/apt/keyrings/* /etc/apt/trusted.gpg.d/*; do
+            [[ -f "$f" ]] && gpg --show-keys "$f" 2>/dev/null | grep -q "54318FA4052D1E61A6B6F7BB5F4349D6BF53AA0C" && rm -f "$f"
+        done
+        grep -rl "packages.redis.io" /etc/apt/sources.list.d/ 2>/dev/null | xargs -r rm -f
+        sed -i '/packages\.redis\.io/d' /etc/apt/sources.list 2>/dev/null || true
     fi
 }
 
 install_paymenter_pkgs() {
     export DEBIAN_FRONTEND=noninteractive
-    fix_broken_redis_apt
+    fix_broken_redis_repo
     apt-get update -qq || return 1
     apt-get install -y -qq curl wget apt-transport-https ca-certificates gnupg unzip git tar sudo lsb-release cron openssl || return 1
 
@@ -701,7 +686,7 @@ install_paymenter() {
         local dcmd esc_pass
         dcmd=$(db_cli)
         esc_pass="${db_pass//\'/\'\'}"
-        "$dcmd" -e "CREATE DATABASE IF NOT EXISTS \`${db_name}\`;" || return 1
+        "$dcmd" -e "CREATE DATABASE IF NOT EXISTS \`${db_name}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;" || return 1
         "$dcmd" -e "CREATE USER IF NOT EXISTS '${db_user}'@'127.0.0.1' IDENTIFIED BY '${esc_pass}';" || return 1
         "$dcmd" -e "ALTER USER '${db_user}'@'127.0.0.1' IDENTIFIED BY '${esc_pass}';" 2>/dev/null || true
         "$dcmd" -e "CREATE USER IF NOT EXISTS '${db_user}'@'localhost' IDENTIFIED BY '${esc_pass}';" 2>/dev/null || true
@@ -725,6 +710,13 @@ install_paymenter() {
         update_env_file "DB_DATABASE" "${db_name}" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_USERNAME" "${db_user}" "${PAYMENTER_DIR}/.env"
         update_env_file "DB_PASSWORD" "\"${db_pass}\"" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_CHARSET" "utf8mb4" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_COLLATION" "utf8mb4_unicode_ci" "${PAYMENTER_DIR}/.env"
+
+        # Guarantee MariaDB 10.x/11.x compatibility even if config/database.php hardcodes MySQL 8 / MariaDB 11.4 collations
+        if [[ -f "${PAYMENTER_DIR}/config/database.php" ]]; then
+            sed -i -e "s/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g" -e "s/utf8mb4_uca1400_ai_ci/utf8mb4_unicode_ci/g" "${PAYMENTER_DIR}/config/database.php"
+        fi
 
         ensure_composer_installed || return 1
         local cbin
@@ -949,6 +941,11 @@ update_paymenter() {
     _upd_step3() {
         cd "$PAYMENTER_DIR" || return 1
         rm -f bootstrap/cache/*.php
+        update_env_file "DB_CHARSET" "utf8mb4" "${PAYMENTER_DIR}/.env"
+        update_env_file "DB_COLLATION" "utf8mb4_unicode_ci" "${PAYMENTER_DIR}/.env"
+        if [[ -f "${PAYMENTER_DIR}/config/database.php" ]]; then
+            sed -i -e "s/utf8mb4_0900_ai_ci/utf8mb4_unicode_ci/g" -e "s/utf8mb4_uca1400_ai_ci/utf8mb4_unicode_ci/g" "${PAYMENTER_DIR}/config/database.php"
+        fi
         php artisan storage:link --no-interaction >/dev/null 2>&1 || true
         php artisan migrate --force --seed --no-interaction || return 1
         php artisan optimize:clear >/dev/null 2>&1 || true
@@ -1017,14 +1014,12 @@ domain_ssl_manager() {
             printf "${N}"
             le_email=$(ascii_clean "${le_email:-admin@${new_domain}}")
 
-            _issue_certbot_ssl() {
+            run_step 1 3 "Installing Certbot & issuing SSL" bash -c "
                 export DEBIAN_FRONTEND=noninteractive
-                fix_broken_redis_apt
                 command -v certbot >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq certbot)
                 systemctl stop nginx 2>/dev/null || true
-                certbot certonly --standalone --non-interactive --agree-tos --email "$le_email" -d "$new_domain"
-            }
-            run_step 1 3 "Installing Certbot & issuing SSL" _issue_certbot_ssl || { systemctl start nginx 2>/dev/null || true; return 1; }
+                certbot certonly --standalone --non-interactive --agree-tos --email '${le_email}' -d '${new_domain}'
+            " || { systemctl start nginx 2>/dev/null || true; return 1; }
 
             cert_full="/etc/letsencrypt/live/${new_domain}/fullchain.pem"
             cert_key="/etc/letsencrypt/live/${new_domain}/privkey.pem"
@@ -1086,14 +1081,12 @@ install_theme_obsidian() {
         return 1
     fi
 
-    _theme_deps() {
+    run_step 1 4 "Installing git, unzip, Node.js & npm" bash -c "
         export DEBIAN_FRONTEND=noninteractive
-        fix_broken_redis_apt
         apt-get update -qq &&
         apt-get install -y -qq git unzip curl &&
         (command -v npm >/dev/null 2>&1 || apt-get install -y -qq nodejs npm)
-    }
-    run_step 1 4 "Installing git, unzip, Node.js & npm" _theme_deps || return 1
+    " || return 1
 
     run_step 2 4 "Cloning theme repo & extracting files" bash -c "
         rm -rf '${TMP_THEME_DIR}' &&
